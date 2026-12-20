@@ -3,21 +3,30 @@ package com.rendimax.app
 import android.app.Application
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rendimax.app.core.AnimationPreset
 import com.rendimax.app.core.BatteryMode
 import com.rendimax.app.core.BgApp
 import com.rendimax.app.core.BoostReport
+import com.rendimax.app.core.ColorModeOption
+import com.rendimax.app.core.CpuSnapshot
 import com.rendimax.app.core.DeviceInfoReader
 import com.rendimax.app.core.DeviceProfile
 import com.rendimax.app.core.GameApp
 import com.rendimax.app.core.GameDetector
 import com.rendimax.app.core.GameMode
+import com.rendimax.app.core.GraphicsDriverMode
 import com.rendimax.app.core.MemSnapshot
 import com.rendimax.app.core.Optimizer
 import com.rendimax.app.core.RestoreStore
+import com.rendimax.app.core.SensitivityResult
+import com.rendimax.app.core.StorageSnapshot
+import com.rendimax.app.overlay.HudOverlayService
 import com.rendimax.app.shizuku.ShizukuManager
 import com.rendimax.app.shizuku.ShizukuStatus
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +53,35 @@ data class UiState(
     val shizuku: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
     val shizukuUid: Int = -1,
     val mem: MemSnapshot = MemSnapshot(),
+    val cpu: CpuSnapshot = CpuSnapshot(),
+    val storage: StorageSnapshot = StorageSnapshot(),
     val battery: BatterySnapshot = BatterySnapshot(),
+    val hudRunning: Boolean = false,
+    // Juegos
     val games: List<GameApp> = emptyList(),
     val selectedGames: Set<String> = emptySet(),
+    // Rendimiento
+    val activeGameMode: GameMode = GameMode.PERFORMANCE,
+    val fixedPerfEnabled: Boolean = false,
+    val animPreset: AnimationPreset = AnimationPreset.FAST,
+    val antiLagEnabled: Boolean = false,
+    // Gráficos
+    val selectedHz: Float = 60f,
+    val resolutionScale: Float = 1.0f,
+    val globalResolution: Boolean = false,
+    val fpsCap: Int = 0, // 0 = Máximo del dispositivo
+    val saturation: Float = 1.0f,
+    val saturationCompat: Boolean? = null,
+    val colorMode: ColorModeOption = ColorModeOption.VIVID,
+    val msaa4xEnabled: Boolean = false,
+    val driverMode: GraphicsDriverMode = GraphicsDriverMode.DEFAULT,
+    // Sensibilidad X / Y
+    val sensX: Int = 125,
+    val sensY: Int = 135,
+    val sensDpiScaling: Boolean = true,
+    val sensActive: Boolean = false,
+    val lastSensResult: SensitivityResult? = null,
+    // Memoria y sistema
     val bgApps: List<BgApp> = emptyList(),
     val bgLoaded: Boolean = false,
     val busy: String? = null,
@@ -72,25 +107,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         optimizer.logger = { line ->
-            _state.update { it.copy(log = (it.log + line).takeLast(120)) }
+            _state.update { it.copy(log = (it.log + line).takeLast(140)) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             val dev = DeviceInfoReader.read(ctx)
             val games = GameDetector.detect(ctx)
             val saved = prefs.getStringSet("selected_games", null)
             val selected = saved?.intersect(games.map { it.pkg }.toSet())
+                ?.takeIf { it.isNotEmpty() }
                 ?: games.filter { it.known }.map { it.pkg }.toSet()
-            _state.update { it.copy(device = dev, games = games, selectedGames = selected) }
+                    .ifEmpty { games.map { it.pkg }.toSet() }
+
+            _state.update {
+                it.copy(
+                    device = dev,
+                    games = games,
+                    selectedGames = selected,
+                    selectedHz = dev.maxRefreshRate,
+                    fixedPerfEnabled = store.getFlag(RestoreStore.FLAG_FIXED_PERF),
+                    msaa4xEnabled = store.getFlag(RestoreStore.FLAG_MSAA),
+                    antiLagEnabled = store.getFlag(RestoreStore.FLAG_WIFI_LOW_LATENCY),
+                    sensX = prefs.getInt("sens_x", 125),
+                    sensY = prefs.getInt("sens_y", 135),
+                    sensDpiScaling = prefs.getBoolean("sens_dpi", true),
+                    sensActive = prefs.getBoolean("sens_active", false)
+                )
+            }
         }
         viewModelScope.launch {
             shizuku.status.collect { st ->
                 _state.update { it.copy(shizuku = st, shizukuUid = shizuku.uid) }
+                if (st == ShizukuStatus.READY) {
+                    // Al conectar Shizuku, lee propiedades privilegiadas del hardware para máxima precisión
+                    val extra = withContext(Dispatchers.IO) { DeviceInfoReader.readPrivilegedProps(shizuku) }
+                    val updatedDev = withContext(Dispatchers.IO) { DeviceInfoReader.read(ctx, extra) }
+                    _state.update { cur ->
+                        cur.copy(
+                            device = updatedDev,
+                            selectedHz = cur.selectedHz.coerceAtMost(updatedDev.maxRefreshRate)
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            HudOverlayService.isRunning.collect { running ->
+                _state.update { it.copy(hudRunning = running) }
             }
         }
         viewModelScope.launch {
             while (true) {
                 refreshLive()
-                delay(4000)
+                delay(2000)
             }
         }
     }
@@ -101,13 +169,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshLive() = withContext(Dispatchers.IO) {
-        val mem = DeviceInfoReader.memory(ctx)
+        val knownGb = _state.value.device?.ramCommercialGb ?: 0
+        val mem = DeviceInfoReader.memory(ctx, knownGb)
+        val cpu = DeviceInfoReader.cpu()
+        val storage = DeviceInfoReader.storage()
         val battery = readBattery()
         _state.update {
             it.copy(
                 mem = mem,
+                cpu = cpu,
+                storage = storage,
                 battery = battery,
                 restorePending = store.hasPending(),
+                fixedPerfEnabled = store.getFlag(RestoreStore.FLAG_FIXED_PERF),
                 longPressMs = DeviceInfoReader.currentLongPress(ctx)
             )
         }
@@ -129,15 +203,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return BatterySnapshot(level * 100 / scale.coerceAtLeast(1), temp, plugged, thermal)
     }
 
-    // ---------- Utilidades ----------
-
     private fun msg(text: String) {
         _messages.tryEmit(text)
     }
 
     private fun requireShizuku(): Boolean {
         if (_state.value.shizuku != ShizukuStatus.READY) {
-            msg("Primero conecta Shizuku (pestaña Ajustes o tarjeta de Inicio)")
+            msg("Primero conecta Shizuku (en Inicio o pestaña Ajustes)")
             return false
         }
         return true
@@ -160,30 +232,220 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun setBusy(text: String) = _state.update { it.copy(busy = text) }
 
-    // ---------- Shizuku ----------
+    private fun targetGamePkgs(): List<String> {
+        val s = _state.value
+        return s.selectedGames.toList().ifEmpty { s.games.map { it.pkg } }
+    }
+
+    // ---------- Shizuku y Monitor Flotante (HUD) ----------
 
     fun requestShizukuPermission() = shizuku.requestPermission()
 
-    // ---------- Acciones ----------
+    fun toggleHudOverlay() {
+        if (_state.value.hudRunning) {
+            HudOverlayService.stop(ctx)
+            msg("Monitor flotante desactivado")
+            return
+        }
+        viewModelScope.launch {
+            if (!Settings.canDrawOverlays(ctx) && _state.value.shizuku == ShizukuStatus.READY) {
+                optimizer.grantOverlayPermission()
+                delay(250)
+            }
+            if (Settings.canDrawOverlays(ctx)) {
+                HudOverlayService.start(ctx)
+                msg("Monitor flotante activo (puedes moverlo o tocarlo para compactar)")
+            } else {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${ctx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+                msg("Activa “Mostrar sobre otras apps” para RendiMax y vuelve a pulsar")
+            }
+        }
+    }
+
+    // ---------- Rendimiento ----------
 
     fun fullBoost() = task("Activando máximo rendimiento…") {
         val s = _state.value
         val games = s.games.filter { it.pkg in s.selectedGames }
         val report = optimizer.fullBoost(games) { setBusy(it) }
-        _state.update { it.copy(report = report, bgLoaded = false) }
+        _state.update {
+            it.copy(
+                report = report,
+                bgLoaded = false,
+                activeGameMode = GameMode.PERFORMANCE,
+                animPreset = AnimationPreset.FAST,
+                selectedHz = report.refreshRate
+            )
+        }
         msg("Listo: ${report.freedMb} MB liberados, ${report.killedApps} apps cerradas")
     }
 
-    fun maxFps() = task("Subiendo FPS…") {
-        val rate = DeviceInfoReader.maxRefreshRate(ctx).toInt()
-        msg(if (optimizer.setMaxRefresh()) "Pantalla fijada a $rate Hz" else "Tu sistema rechazó el cambio de Hz")
+    fun selectGameMode(mode: GameMode) = task("Aplicando modo ${mode.label}…") {
+        val pkgs = targetGamePkgs()
+        val applied = optimizer.setGamesMode(pkgs, mode)
+        _state.update { it.copy(activeGameMode = mode) }
+        if (pkgs.isEmpty()) {
+            msg("Modo ${mode.label} seleccionado (instala o marca un juego en la pestaña Juegos)")
+        } else {
+            msg("Modo ${mode.label} aplicado a $applied/${pkgs.size} juegos")
+        }
     }
+
+    fun toggleFixedPerformance(enable: Boolean) = task(
+        if (enable) "Activando modo de rendimiento fijo…" else "Desactivando rendimiento fijo…"
+    ) {
+        val ok = optimizer.setFixedPerformance(enable)
+        _state.update { it.copy(fixedPerfEnabled = enable && ok) }
+        msg(
+            if (ok) {
+                if (enable) "Modo de rendimiento fijo ACTIVADO" else "Modo de rendimiento fijo desactivado"
+            } else {
+                "Tu fabricante no permite forzar rendimiento fijo por ADB"
+            }
+        )
+    }
+
+    fun selectAnimations(preset: AnimationPreset) = task("Ajustando animaciones a ${preset.label}…") {
+        val ok = optimizer.setAnimations(preset.scale)
+        if (ok) _state.update { it.copy(animPreset = preset) }
+        msg(if (ok) "Animaciones del sistema: ${preset.label}" else "No se pudo cambiar las animaciones")
+    }
+
+    fun toggleAntiLag(enable: Boolean) = task(
+        if (enable) "Aplicando Regedit / Tweaks Anti-Tirones…" else "Revirtiendo tweaks…"
+    ) {
+        val steps = optimizer.applyAntiLagTweaks(enable)
+        val okCount = steps.count { it.ok }
+        _state.update { it.copy(antiLagEnabled = enable && okCount > 0) }
+        msg("Anti-Tirones: $okCount/${steps.size} optimizaciones aplicadas")
+    }
+
+    // ---------- Gráficos ----------
+
+    fun applyRefreshRate(hz: Float) = task("Fijando pantalla a ${hz.toInt()} Hz…") {
+        val ok = optimizer.setRefreshRate(hz, hz)
+        if (ok) _state.update { it.copy(selectedHz = hz) }
+        msg(if (ok) "Tasa de refresco fijada en ${hz.toInt()} Hz" else "Tu sistema rechazó el cambio de Hz")
+    }
+
+    fun maxFps() {
+        val max = _state.value.device?.maxRefreshRate ?: DeviceInfoReader.maxRefreshRate(ctx)
+        applyRefreshRate(max)
+    }
+
+    fun updateResolutionDraft(scale: Float, globalMode: Boolean, fps: Int) {
+        _state.update { it.copy(resolutionScale = scale, globalResolution = globalMode, fpsCap = fps) }
+    }
+
+    fun applyResolutionAndFps() = task("Aplicando resolución y límite de FPS…") {
+        val s = _state.value
+        val d = s.device
+        val maxHz = (d?.maxRefreshRate ?: 60f)
+        val targetHz = if (s.fpsCap > 0) s.fpsCap.toFloat().coerceAtMost(maxHz) else maxHz
+        optimizer.setRefreshRate(targetHz, targetHz)
+
+        if (s.globalResolution && d != null) {
+            val ok = optimizer.applyGlobalScreenResolution(
+                scale = s.resolutionScale,
+                nativeW = d.nativeWidth,
+                nativeH = d.nativeHeight,
+                nativeDpi = d.nativeDensityDpi
+            )
+            msg(if (ok) "Resolución global al ${(s.resolutionScale * 100).toInt()}% aplicada" else "No se pudo cambiar wm size")
+        } else {
+            val pkgs = targetGamePkgs()
+            val n = optimizer.applyGameGraphicsIntervention(pkgs, s.resolutionScale, s.fpsCap)
+            if (pkgs.isEmpty()) {
+                msg("Marca al menos un juego o usa el modo “Toda la pantalla”")
+            } else {
+                msg("Resolución ${(s.resolutionScale * 100).toInt()}% y FPS configurados en $n/${pkgs.size} juegos")
+            }
+        }
+    }
+
+    fun updateSaturationDraft(value: Float) {
+        _state.update { it.copy(saturation = value) }
+    }
+
+    fun applySaturation(value: Float) = task("Aplicando saturación ${"%.1f".format(value)}x…") {
+        val ok = optimizer.setColorSaturation(value)
+        _state.update { it.copy(saturation = value, saturationCompat = ok) }
+        msg(
+            if (ok) "Saturación de color aplicada (${"%.1f".format(value)}x)"
+            else "SurfaceFlinger bloqueado por el fabricante en este modelo"
+        )
+    }
+
+    fun applyColorMode(mode: ColorModeOption) = task("Cambiando modo de color a ${mode.label}…") {
+        val isSamsung = _state.value.device?.brand?.equals("Samsung", true) == true
+        val ok = optimizer.setColorMode(mode, isSamsung)
+        if (ok) _state.update { it.copy(colorMode = mode) }
+        msg(if (ok) "Modo de color: ${mode.label}" else "Modo de color no compatible en este dispositivo")
+    }
+
+    fun toggleMsaa4x(enable: Boolean) = task(
+        if (enable) "Activando Antialiasing 4x MSAA…" else "Desactivando 4x MSAA…"
+    ) {
+        val ok = optimizer.setForceMsaa(enable)
+        _state.update { it.copy(msaa4xEnabled = enable && ok) }
+        msg(if (ok) "Antialiasing 4x MSAA ${if (enable) "activado" else "desactivado"}" else "No disponible en este equipo")
+    }
+
+    fun applyGraphicsDriver(mode: GraphicsDriverMode) = task("Configurando ${mode.label}…") {
+        val pkgs = targetGamePkgs()
+        val ok = optimizer.setGraphicsDriver(pkgs, mode)
+        if (ok) _state.update { it.copy(driverMode = mode) }
+        msg(if (ok) "Controlador gráfico: ${mode.label}" else "Controlador no soportado por el sistema")
+    }
+
+    // ---------- Calibrador de Sensibilidad X / Y ----------
+
+    fun updateSensitivityDraft(x: Int, y: Int, dpiScaling: Boolean) {
+        _state.update { it.copy(sensX = x, sensY = y, sensDpiScaling = dpiScaling) }
+    }
+
+    fun calibrateSensitivity() = task("Calibrando sensibilidad X/Y en sistema y juego…") {
+        val s = _state.value
+        val d = s.device
+        val res = optimizer.applySensitivityCalibration(
+            xPercent = s.sensX,
+            yPercent = s.sensY,
+            applyDpiScaling = s.sensDpiScaling,
+            nativeWidthPx = d?.nativeWidth ?: 1080,
+            nativeDensityDpi = d?.nativeDensityDpi ?: 420
+        )
+        prefs.edit()
+            .putInt("sens_x", s.sensX)
+            .putInt("sens_y", s.sensY)
+            .putBoolean("sens_dpi", s.sensDpiScaling)
+            .putBoolean("sens_active", res.ok)
+            .apply()
+        _state.update { it.copy(sensActive = res.ok, lastSensResult = res) }
+        val dpiMsg = res.effectiveDpWidth?.let { " · DPI juego: ${it} dp" } ?: ""
+        msg(
+            if (res.ok) "Sensibilidad X:${s.sensX}% / Y:${s.sensY}% activada$dpiMsg"
+            else "No se pudo calibrar la sensibilidad"
+        )
+    }
+
+    fun resetSensitivity() = task("Restableciendo sensibilidad original…") {
+        optimizer.resetSensitivityCalibration()
+        prefs.edit().putInt("sens_x", 100).putInt("sens_y", 100).putBoolean("sens_active", false).apply()
+        _state.update { it.copy(sensX = 100, sensY = 100, sensActive = false, lastSensResult = null) }
+        msg("Sensibilidad y DPI restaurados al valor original")
+    }
+
+    // ---------- Memoria y Batería ----------
 
     fun cleanRam() = task("Liberando RAM…") {
         val before = DeviceInfoReader.memory(ctx).availMb
         val apps = optimizer.listBackgroundApps()
         optimizer.killApps(apps.map { it.pkg })
-        delay(1000)
+        delay(900)
         val after = DeviceInfoReader.memory(ctx).availMb
         _state.update { it.copy(bgLoaded = false) }
         msg("${apps.size} apps cerradas · ${(after - before).coerceAtLeast(0)} MB libres extra")
@@ -215,14 +477,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(bgLoaded = false) }
     }
 
-    fun setTouch(ms: Int) = task("Calibrando táctil…") {
-        msg(if (optimizer.setLongPressTimeout(ms)) "Pulsación larga: $ms ms" else "No se pudo aplicar")
-    }
-
-    fun restoreAll() = task("Restaurando ajustes…") {
+    fun restoreAll() = task("Restaurando todos los ajustes originales…") {
         val n = optimizer.restoreAll()
-        _state.update { it.copy(report = null) }
-        msg("Ajustes originales restaurados ($n cambios revertidos)")
+        prefs.edit().putBoolean("sens_active", false).apply()
+        _state.update {
+            it.copy(
+                report = null,
+                fixedPerfEnabled = false,
+                msaa4xEnabled = false,
+                antiLagEnabled = false,
+                resolutionScale = 1.0f,
+                saturation = 1.0f,
+                sensActive = false,
+                lastSensResult = null,
+                driverMode = GraphicsDriverMode.DEFAULT,
+                activeGameMode = GameMode.STANDARD
+            )
+        }
+        msg("Teléfono restaurado al estado original ($n cambios revertidos)")
     }
 
     // ---------- Juegos ----------
@@ -235,10 +507,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Modo rendimiento + limpieza + abre el juego. */
     fun playWithBoost(game: GameApp) = task("Preparando ${game.label}…") {
         optimizer.setMaxRefresh()
         optimizer.setFixedPerformance(true)
+        optimizer.setWifiLowLatency(true)
         optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
         val apps = optimizer.listBackgroundApps(exclude = setOf(game.pkg))
         optimizer.killApps(apps.map { it.pkg })
@@ -246,10 +518,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         launchGame(game.pkg)
     }
 
-    fun optimizeGame(game: GameApp) = task("Optimizando ${game.label} (puede tardar)…") {
+    fun optimizeGame(game: GameApp) = task("Compilando ${game.label} contra tirones (puede tardar)…") {
         msg(
-            if (optimizer.optimizeGameCode(game.pkg)) "${game.label} optimizado"
-            else "No se pudo optimizar ${game.label}"
+            if (optimizer.optimizeGameCode(game.pkg)) "${game.label} compilado para máxima fluidez"
+            else "No se pudo compilar ${game.label}"
         )
     }
 

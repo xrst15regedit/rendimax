@@ -3,8 +3,9 @@ package com.rendimax.app.core
 import android.content.Context
 
 /**
- * Guarda el valor original de cada ajuste que la app modifica, para poder
- * restaurar el teléfono a como estaba con un solo botón.
+ * Guarda el valor original de cada ajuste que la app modifica (settings, resolución,
+ * DPI, saturación, game_overlay, modos de juego, rendimiento fijo, Wi-Fi baja latencia)
+ * para poder restaurar el teléfono a su estado original con un solo botón.
  */
 class RestoreStore(ctx: Context) {
     private val p = ctx.getSharedPreferences("restore", Context.MODE_PRIVATE)
@@ -44,12 +45,20 @@ class RestoreStore(ctx: Context) {
     fun getFlag(name: String): Boolean = p.getBoolean("f|$name", false)
 
     fun hasPending(): Boolean =
-        p.all.keys.any { it.startsWith("s|") || it.startsWith("f|") && p.getBoolean(it, false) } ||
-            getSet(SET_GAME_MODES).isNotEmpty() || getSet(SET_RESTRICTED).isNotEmpty()
+        p.all.keys.any { it.startsWith("s|") || (it.startsWith("f|") && p.getBoolean(it, false)) } ||
+            getSet(SET_GAME_MODES).isNotEmpty() ||
+            getSet(SET_GAME_OVERLAYS).isNotEmpty() ||
+            getSet(SET_RESTRICTED).isNotEmpty()
 
     companion object {
         const val SET_GAME_MODES = "game_modes"
+        const val SET_GAME_OVERLAYS = "game_overlays"
         const val SET_RESTRICTED = "restricted_apps"
         const val FLAG_FIXED_PERF = "fixed_perf"
+        const val FLAG_WM_SIZE = "wm_size"
+        const val FLAG_WM_DENSITY = "wm_density"
+        const val FLAG_SATURATION = "saturation"
+        const val FLAG_MSAA = "msaa"
+        const val FLAG_WIFI_LOW_LATENCY = "wifi_low_latency"
     }
 }

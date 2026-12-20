@@ -4,6 +4,11 @@
     <!-- Necesario para listar juegos/apps instaladas y detectar apps en segundo plano -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
+    <!-- Permisos para el Monitor Flotante en Tiempo Real (HUD estilo ZAYON encima del juego) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
@@ -25,6 +30,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".overlay.HudOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Real-time game performance HUD overlay" />
+        </service>
 
         <!-- Proveedor que recibe el binder de Shizuku -->
         <provider

@@ -4,15 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -33,14 +33,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rendimax.app.MainViewModel
 
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Inicio", Icons.Filled.Home),
+    Graphics("Gráficos", Icons.Filled.Tune),
     Games("Juegos", Icons.Filled.SportsEsports),
-    Memory("Memoria", Icons.Filled.Memory),
-    Battery("Batería", Icons.Filled.BatteryChargingFull),
+    System("Sistema", Icons.Filled.Memory),
     Settings("Ajustes", Icons.Filled.Settings)
 }
 
@@ -63,7 +64,7 @@ fun AppRoot(vm: MainViewModel) {
                         selected = tab == t,
                         onClick = { tab = t },
                         icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label) }
+                        label = { Text(t.label, fontSize = 11.sp, maxLines = 1) }
                     )
                 }
             }
@@ -72,9 +73,9 @@ fun AppRoot(vm: MainViewModel) {
         Box(Modifier.padding(pad).statusBarsPadding().fillMaxSize()) {
             when (tab) {
                 Tab.Home -> HomeScreen(s, vm) { tab = it }
+                Tab.Graphics -> GraphicsScreen(s, vm)
                 Tab.Games -> GamesScreen(s, vm)
-                Tab.Memory -> MemoryScreen(s, vm)
-                Tab.Battery -> BatteryScreen(s, vm)
+                Tab.System -> SystemResourcesScreen(s, vm)
                 Tab.Settings -> SettingsScreen(s, vm)
             }
         }
@@ -85,7 +86,10 @@ fun AppRoot(vm: MainViewModel) {
             onDismissRequest = {},
             confirmButton = {},
             text = {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     CircularProgressIndicator()
                     Column { Text(text) }
                 }
