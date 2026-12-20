@@ -47,6 +47,7 @@ object DeviceInfoReader {
         "A166" to "Galaxy A16 5G", "A235" to "Galaxy A23", "A236" to "Galaxy A23 5G",
         "A245" to "Galaxy A24", "A256" to "Galaxy A25 5G", "A346" to "Galaxy A34 5G",
         "A356" to "Galaxy A35 5G", "A546" to "Galaxy A54 5G", "A556" to "Galaxy A55 5G",
+        "A266" to "Galaxy A26 5G", "A366" to "Galaxy A36 5G", "A566" to "Galaxy A56 5G",
         "M146" to "Galaxy M14 5G", "M156" to "Galaxy M15 5G", "S911" to "Galaxy S23",
         "S916" to "Galaxy S23+", "S918" to "Galaxy S23 Ultra", "S921" to "Galaxy S24",
         "S926" to "Galaxy S24+", "S928" to "Galaxy S24 Ultra"

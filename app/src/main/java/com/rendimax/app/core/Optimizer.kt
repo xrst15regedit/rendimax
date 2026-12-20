@@ -100,7 +100,10 @@ class Optimizer(
 
     suspend fun setGameMode(pkg: String, mode: GameMode): Boolean {
         if (!pkgRegex.matches(pkg)) return false
-        val r = sh("cmd game set --mode ${mode.cmd} --user 0 $pkg")
+        var r = sh("cmd game mode ${mode.cmd} --user 0 $pkg")
+        if (!r.ok) {
+            r = sh("cmd game set --mode ${mode.cmd} --user 0 $pkg")
+        }
         if (r.ok && mode != GameMode.STANDARD) store.addToSet(RestoreStore.SET_GAME_MODES, pkg)
         return r.ok
     }
@@ -266,7 +269,9 @@ class Optimizer(
             n++
         }
         for (pkg in store.getSet(RestoreStore.SET_GAME_MODES)) {
-            if (sh("cmd game set --mode standard --user 0 $pkg").ok) n++
+            val ok = sh("cmd game mode standard --user 0 $pkg").ok ||
+                sh("cmd game set --mode standard --user 0 $pkg").ok
+            if (ok) n++
         }
         store.clearSet(RestoreStore.SET_GAME_MODES)
         for (pkg in store.getSet(RestoreStore.SET_RESTRICTED)) {
