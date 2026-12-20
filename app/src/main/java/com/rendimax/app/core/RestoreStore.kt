@@ -1,0 +1,55 @@
+package com.rendimax.app.core
+
+import android.content.Context
+
+/**
+ * Guarda el valor original de cada ajuste que la app modifica, para poder
+ * restaurar el teléfono a como estaba con un solo botón.
+ */
+class RestoreStore(ctx: Context) {
+    private val p = ctx.getSharedPreferences("restore", Context.MODE_PRIVATE)
+
+    private val NULL = "__NULL__"
+
+    fun saveSetting(ns: String, key: String, original: String?) {
+        val k = "s|$ns|$key"
+        if (!p.contains(k)) p.edit().putString(k, original ?: NULL).apply()
+    }
+
+    /** (namespace, key, valorOriginal?) */
+    fun allSettings(): List<Triple<String, String, String?>> =
+        p.all.filterKeys { it.startsWith("s|") }.mapNotNull { (k, v) ->
+            val parts = k.split("|")
+            if (parts.size != 3) null
+            else Triple(parts[1], parts[2], (v as String).takeIf { it != NULL })
+        }
+
+    fun clearSettings() {
+        val e = p.edit()
+        p.all.keys.filter { it.startsWith("s|") }.forEach { e.remove(it) }
+        e.apply()
+    }
+
+    fun addToSet(name: String, value: String) {
+        val cur = p.getStringSet(name, emptySet()).orEmpty().toMutableSet()
+        cur += value
+        p.edit().putStringSet(name, cur).apply()
+    }
+
+    fun getSet(name: String): Set<String> = p.getStringSet(name, emptySet()).orEmpty()
+
+    fun clearSet(name: String) = p.edit().remove(name).apply()
+
+    fun setFlag(name: String, v: Boolean) = p.edit().putBoolean("f|$name", v).apply()
+    fun getFlag(name: String): Boolean = p.getBoolean("f|$name", false)
+
+    fun hasPending(): Boolean =
+        p.all.keys.any { it.startsWith("s|") || it.startsWith("f|") && p.getBoolean(it, false) } ||
+            getSet(SET_GAME_MODES).isNotEmpty() || getSet(SET_RESTRICTED).isNotEmpty()
+
+    companion object {
+        const val SET_GAME_MODES = "game_modes"
+        const val SET_RESTRICTED = "restricted_apps"
+        const val FLAG_FIXED_PERF = "fixed_perf"
+    }
+}
