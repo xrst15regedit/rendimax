@@ -585,6 +585,43 @@ class Optimizer(
         return steps
     }
 
+    // ---------- Auto-Configuración Inteligente por Gama ----------
+
+    /**
+     * Aplica automáticamente la mejor configuración según la gama real del teléfono
+     * (Gama baja / media / media-alta / alta) para lograr FPS estables sin tirones.
+     */
+    suspend fun autoConfigureByTier(tier: DeviceTier, games: List<GameApp>): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        val pkgs = games.map { it.pkg }
+        val (resScale, animScale, useMsaa) = when (tier) {
+            DeviceTier.LOW -> Triple(0.75f, "0.25", false)       // Gama baja: 75% res para 60 FPS estables
+            DeviceTier.MID -> Triple(0.85f, "0.5", false)        // Gama media: 85% res + animaciones rápidas
+            DeviceTier.MID_HIGH -> Triple(0.95f, "0.5", false)   // Media-alta: casi nativa + máximo Hz
+            DeviceTier.HIGH -> Triple(1.0f, "0.5", false)        // Alta: 100% nativa
+        }
+        step("Tasa de refresco al máximo") { setMaxRefresh() }
+        step("Animaciones ${animScale}x") { setAnimations(animScale) }
+        step("Desactivar 4x MSAA (más FPS)") { setForceMsaa(useMsaa) }
+        if (pkgs.isNotEmpty()) {
+            step("Resolución juego ${(resScale * 100).toInt()}% (${tier.label})") {
+                applyGameGraphicsIntervention(pkgs, resScale, 0) > 0
+            }
+        }
+        step("Modo rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+        step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
+        step("Liberar RAM y caché") {
+            val apps = listBackgroundApps(exclude = pkgs.toSet())
+            killApps(apps.map { it.pkg })
+            trimCaches()
+        }
+        return steps
+    }
+
     // ---------- Boost completo (1 toque) ----------
 
     suspend fun fullBoost(games: List<GameApp>, onStep: (String) -> Unit): BoostReport {

@@ -49,7 +49,7 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Ajustes y Restauración", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Neon)
+        GradientText("Ajustes y Restauración", 26.sp)
 
         ShizukuCard(s, vm)
 

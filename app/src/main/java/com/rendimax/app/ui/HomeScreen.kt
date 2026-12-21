@@ -11,33 +11,30 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,7 +83,7 @@ fun ShizukuCard(s: UiState, vm: MainViewModel) {
     }
     Panel(accent = color) {
         Text(title, color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = TextDim)
         when (s.shizuku) {
             ShizukuStatus.NO_PERMISSION -> Button(onClick = vm::requestShizukuPermission) { Text("Conceder permiso") }
             ShizukuStatus.NOT_RUNNING -> Button(onClick = { openShizuku(ctx) }) { Text("Abrir Shizuku") }
@@ -104,134 +101,113 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Cabecera con logo nuevo + HUD en vivo
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("RendiMax PRO", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Neon)
-                Text(
-                    "Game Space & Optimizador Shizuku",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppLogo(Modifier.size(46.dp))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GradientText("RendiMax", 22.sp)
+                        PillBadge("PRO", Pink)
+                    }
+                    Text(
+                        d?.displayName ?: "Detectando dispositivo…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextDim
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = vm::toggleHudOverlay,
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Filled.Layers, null, tint = if (s.hudRunning) Neon else Cyan, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(6.dp))
-                Text(if (s.hudRunning) "HUD ON" else "HUD Juego", fontSize = 12.sp)
-            }
+            StatusPill(
+                text = if (s.hudRunning) "HUD ON" else "HUD",
+                active = s.hudRunning,
+                onClick = vm::toggleHudOverlay
+            )
         }
 
+        // Botón Orbe animado central + Auto-Configuración por gama
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            BoostOrb(busy = s.busy != null, onClick = vm::fullBoost)
+        }
+
+        GlowButton(
+            text = "AUTO-CONFIGURAR (${d?.tier?.label ?: "TU GAMA"})",
+            icon = Icons.Filled.AutoAwesome,
+            brush = BoostBrush,
+            textColor = Color.Black,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = vm::autoConfigureForDevice
+        )
+
+        // Monitoreo en tiempo real con medidores circulares animados
+        Panel(title = "Monitoreo en Tiempo Real", accent = Cyan) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                RingGauge(
+                    fraction = s.mem.usedFraction,
+                    label = "RAM",
+                    value = "${s.mem.usedPercent}%",
+                    color = if (s.mem.usedPercent > 85) Danger else Neon
+                )
+                RingGauge(
+                    fraction = s.cpu.usageFraction,
+                    label = "CPU",
+                    value = "${s.cpu.usagePercent}%",
+                    color = if (s.cpu.usagePercent > 85) Warn else Cyan
+                )
+                RingGauge(
+                    fraction = s.storage.usedFraction,
+                    label = "Disco",
+                    value = "${s.storage.usedPercent}%",
+                    color = Violet
+                )
+            }
+            KeyValue("RAM libre", "${s.mem.availMb} MB de ${s.mem.totalMb} MB (${d?.ramCommercialGb ?: s.mem.commercialGb} GB)")
+            KeyValue("Temperatura", "${"%.1f".format(s.battery.tempC)} °C · ${s.battery.thermal}")
+            KeyValue("Almacenamiento", String.format(Locale.US, "%.1f GB libres de %.0f GB", s.storage.freeGb, s.storage.totalGb))
+        }
+
+        // Acciones rápidas con rebote
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            ActionTile("Máx. FPS", Icons.Filled.Speed, Neon, Modifier.weight(1f), vm::maxFps)
+            ActionTile("Turbo RAM", Icons.Filled.CleaningServices, Cyan, Modifier.weight(1f), vm::cleanRam)
+            ActionTile("Gráficos", Icons.Filled.Tune, Pink, Modifier.weight(1f)) { goTo(Tab.Graphics) }
+        }
+
+        // Selector rápido estilo Voids ADB: Batería / Balance / Máximo
+        Panel(title = "Perfil de Potencia") {
+            val profiles = QuickPowerProfile.entries
+            SegmentedSelector(
+                options = profiles.map { it.label },
+                selectedIndex = profiles.indexOf(s.quickProfile).coerceAtLeast(0),
+                onSelect = { vm.selectQuickProfile(profiles[it]) }
+            )
+            Text(s.quickProfile.desc, style = MaterialTheme.typography.labelSmall, color = TextDim)
+        }
+
+        ShizukuCard(s, vm)
+
         // Tarjeta de hardware reconocido con precisión
-        Panel(title = d?.displayName ?: "Detectando dispositivo…", accent = Cyan) {
+        Panel(title = "Hardware del Dispositivo") {
             if (d != null) {
-                KeyValue("Marca / Modelo", "${d.brand} · ${d.model}")
+                KeyValue("Dispositivo", "${d.displayName} (${d.model})")
                 KeyValue("Android", "Android ${d.androidVersion} (API ${d.sdk})")
-                val cpuExtra = if (d.cpuMaxGhz > 0f) {
-                    String.format(Locale.US, " · %d núcleos (%.2f GHz)", d.cpuCores, d.cpuMaxGhz)
-                } else " · ${d.cpuCores} núcleos"
                 KeyValue("Procesador", d.soc)
                 KeyValue("GPU", d.gpu)
-                KeyValue("Arquitectura CPU", cpuExtra.removePrefix(" · "))
                 val zramLabel = if (d.zramMb >= 512) {
                     String.format(Locale.US, " + %.0f GB Virtual", d.zramMb / 1024f)
                 } else ""
                 KeyValue("Memoria RAM", "${d.ramCommercialGb} GB$zramLabel")
-                KeyValue("Almacenamiento", "${d.storageCommercialGb} GB")
                 KeyValue("Pantalla", "${d.nativeWidth}×${d.nativeHeight} · hasta ${d.maxRefreshRate.toInt()} Hz")
                 KeyValue("Categoría", d.tier.label)
             }
         }
 
-        ShizukuCard(s, vm)
-
-        // Monitoreo en tiempo real (RAM %, CPU %, Almacenamiento %, Temperatura)
-        Panel(title = "Monitoreo en Tiempo Real") {
-            LiveMeter(
-                title = "RAM",
-                rightText = "${s.mem.usedPercent}% · ${s.mem.usedMb}/${s.mem.totalMb} MB (${s.mem.availMb} MB libres)",
-                fraction = s.mem.usedFraction,
-                color = if (s.mem.usedPercent > 85) Danger else Neon
-            )
-            Spacer(Modifier.height(4.dp))
-            val mhzInfo = if (s.cpu.currentMhz > 0) "${s.cpu.currentMhz} MHz" else "${s.cpu.cores} núcleos"
-            LiveMeter(
-                title = "CPU",
-                rightText = "${s.cpu.usagePercent}% · $mhzInfo · ${"%.1f".format(s.battery.tempC)} °C",
-                fraction = s.cpu.usageFraction,
-                color = if (s.cpu.usagePercent > 85) Warn else Cyan
-            )
-            Spacer(Modifier.height(4.dp))
-            LiveMeter(
-                title = "Almacenamiento",
-                rightText = String.format(
-                    Locale.US,
-                    "%d%% · %.1f / %.0f GB (%.1f GB libres)",
-                    s.storage.usedPercent, s.storage.usedGb, s.storage.totalGb, s.storage.freeGb
-                ),
-                fraction = s.storage.usedFraction,
-                color = if (s.storage.usedPercent > 90) Danger else Neon
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Monitor Flotante al Jugar (HUD)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Text(
-                        "Muestra FPS, CPU %, RAM % y °C encima de Free Fire",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = s.hudRunning, onCheckedChange = { vm.toggleHudOverlay() })
-            }
-        }
-
-        // Selector rápido estilo Voids ADB: Batería / Balance / Máximo
-        Panel(title = "Perfil de Potencia") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                QuickPowerProfile.entries.forEach { profile ->
-                    FilterChip(
-                        selected = s.quickProfile == profile,
-                        onClick = { vm.selectQuickProfile(profile) },
-                        label = { Text(profile.label, fontSize = 12.sp) }
-                    )
-                }
-            }
-            Text(
-                s.quickProfile.desc,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        // Botón principal 1 toque
-        Button(
-            onClick = vm::fullBoost,
-            modifier = Modifier.fillMaxWidth().height(68.dp),
-            shape = RoundedCornerShape(20.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Neon, contentColor = Color.Black)
-        ) {
-            Icon(Icons.Filled.Bolt, null, Modifier.size(28.dp))
-            Spacer(Modifier.size(8.dp))
-            Text("ACTIVAR MÁXIMO RENDIMIENTO", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickTile("Máx. FPS", Icons.Filled.Speed, Modifier.weight(1f), vm::maxFps)
-            QuickTile("Liberar RAM", Icons.Filled.CleaningServices, Modifier.weight(1f), vm::cleanRam)
-            QuickTile("Gráficos", Icons.Filled.Tune, Modifier.weight(1f)) { goTo(Tab.Graphics) }
-        }
-
-        // Apartado de Rendimiento dedicado (Modo de juego, Rendimiento fijo, Animaciones, Regedit Anti-Tirones)
-        Panel(title = "Perfiles y Opciones de Rendimiento") {
+        // Opciones avanzadas de rendimiento
+        Panel(title = "Control de Rendimiento y Tirones") {
             Text("Modo de juego", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 GameMode.entries.forEach { mode ->
@@ -242,61 +218,39 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     )
                 }
             }
-            Text(
-                s.activeGameMode.desc,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SwitchRow(
+                title = "Modo de rendimiento fijo",
+                desc = "Mantiene relojes altos de CPU/GPU evitando bajones de FPS",
+                checked = s.fixedPerfEnabled,
+                onChange = vm::toggleFixedPerformance,
+                icon = Icons.Filled.Bolt,
+                tint = Amber
             )
-
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Modo de rendimiento fijo", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        "Mantiene relojes altos de CPU/GPU para evitar caídas bruscas de FPS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = s.fixedPerfEnabled, onCheckedChange = vm::toggleFixedPerformance)
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Carga Directa sin calentar (Bypass)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        "Alimenta el celular directo al jugar enchufado (Samsung One UI con cargador rápido PD)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = s.bypassCharging, onCheckedChange = vm::toggleBypassCharging)
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Regedit Anti-Tirones & Ping Boost", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        "Activa Wi-Fi baja latencia, prioriza buffers GPU y apaga logs internos",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = s.antiLagEnabled, onCheckedChange = vm::toggleAntiLag)
-            }
-
-            Text("Animaciones del sistema", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            SwitchRow(
+                title = "Carga Directa sin calentar (Bypass)",
+                desc = "Alimenta el equipo directo al jugar enchufado (Samsung PD)",
+                checked = s.bypassCharging,
+                onChange = vm::toggleBypassCharging,
+                icon = Icons.Filled.BatteryChargingFull,
+                tint = Neon
+            )
+            SwitchRow(
+                title = "Regedit Anti-Tirones & Ping Boost",
+                desc = "Wi-Fi baja latencia, prioridad GPU y menos logs internos",
+                checked = s.antiLagEnabled,
+                onChange = vm::toggleAntiLag,
+                icon = Icons.Filled.NetworkCheck,
+                tint = Cyan
+            )
+            SwitchRow(
+                title = "Monitor Flotante en Juego (HUD)",
+                desc = "Muestra FPS, CPU %, RAM % y °C encima del juego",
+                checked = s.hudRunning,
+                onChange = { vm.toggleHudOverlay() },
+                icon = Icons.Filled.Layers,
+                tint = Pink
+            )
+            Text("Animaciones del sistema", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AnimationPreset.entries.forEach { preset ->
                     FilterChip(
@@ -329,32 +283,6 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LiveMeter(title: String, rightText: String, fraction: Float, color: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text(rightText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier.fillMaxWidth().height(8.dp),
-            color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun QuickTile(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.height(74.dp), shape = RoundedCornerShape(16.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = Neon)
-            Text(label, fontSize = 12.sp)
         }
     }
 }

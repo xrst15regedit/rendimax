@@ -50,7 +50,7 @@ fun GamesScreen(s: UiState, vm: MainViewModel) {
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Juegos y Sensibilidad X/Y", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Neon)
+        GradientText("Juegos y Sensibilidad X/Y", 26.sp)
         Text(
             "Calibra la sensibilidad horizontal (X) y vertical (Y) de tu pantalla y del juego, prueba el muestreo táctil y lanza tus juegos acelerados.",
             style = MaterialTheme.typography.bodySmall,

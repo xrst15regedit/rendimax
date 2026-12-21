@@ -39,7 +39,7 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Gráficos y Pantalla", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Neon)
+        GradientText("Gráficos y Pantalla", 26.sp)
         Text(
             "Ajusta resolución interna del juego, límites de FPS reales para tu pantalla, color, antialiasing y driver gráfico.",
             style = MaterialTheme.typography.bodySmall,

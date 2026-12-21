@@ -37,7 +37,7 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Memoria y Batería", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Neon)
+        GradientText("Memoria y Batería", 26.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilterChip(
                 selected = section == 0,

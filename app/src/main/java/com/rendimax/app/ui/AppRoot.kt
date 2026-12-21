@@ -1,5 +1,6 @@
 package com.rendimax.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -31,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,21 +60,35 @@ fun AppRoot(vm: MainViewModel) {
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = Color(0xFF0A0B1E)) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t },
                         icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label, fontSize = 11.sp, maxLines = 1) }
+                        label = { Text(t.label, fontSize = 11.sp, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Cyan,
+                            selectedTextColor = Cyan,
+                            indicatorColor = Violet.copy(alpha = 0.25f),
+                            unselectedIconColor = TextDim,
+                            unselectedTextColor = TextDim
+                        )
                     )
                 }
             }
         }
     ) { pad ->
-        Box(Modifier.padding(pad).statusBarsPadding().fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(BgTop, BgBottom)))
+                .padding(pad)
+                .statusBarsPadding()
+        ) {
             when (tab) {
                 Tab.Home -> HomeScreen(s, vm) { tab = it }
                 Tab.Graphics -> GraphicsScreen(s, vm)
@@ -85,13 +103,14 @@ fun AppRoot(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = {},
             confirmButton = {},
+            containerColor = CardTop,
             text = {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator()
-                    Column { Text(text) }
+                    CircularProgressIndicator(color = Cyan)
+                    Column { Text(text, color = Color.White) }
                 }
             }
         )

@@ -307,6 +307,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         msg("Perfil ${profile.label}: ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
     }
 
+    fun autoConfigureForDevice() = task("Auto-configurando para tu gama…") {
+        val s = _state.value
+        val tier = s.device?.tier ?: com.rendimax.app.core.DeviceTier.MID
+        val games = s.games.filter { it.pkg in s.selectedGames }
+        val steps = optimizer.autoConfigureByTier(tier, games)
+        _state.update {
+            it.copy(
+                quickProfile = QuickPowerProfile.MAX,
+                activeGameMode = GameMode.PERFORMANCE,
+                msaa4xEnabled = false
+            )
+        }
+        msg("Auto-Config (${tier.label}): ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
+    }
+
     fun toggleBypassCharging(enable: Boolean) = task(
         if (enable) "Activando Carga Directa sin calentar…" else "Desactivando Carga Directa…"
     ) {
