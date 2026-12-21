@@ -61,5 +61,8 @@ class RestoreStore(ctx: Context) {
         const val FLAG_MSAA = "msaa"
         const val FLAG_WIFI_LOW_LATENCY = "wifi_low_latency"
         const val FLAG_BYPASS_CHARGING = "bypass_charging"
+        const val FLAG_NET_RESTRICT = "net_restrict"
+        const val FLAG_BLURS_OFF = "blurs_off"
+        const val FLAG_MAX_CACHED = "max_cached"
     }
 }

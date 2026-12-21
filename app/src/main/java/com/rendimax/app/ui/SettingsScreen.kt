@@ -90,10 +90,11 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
 
         Panel(title = "Seguridad Anti-Ban y Compatibilidad") {
             Text(
-                "RendiMax PRO opera sobre Android 14+ a través de APIs oficiales del sistema mediante Shizuku " +
-                    "(Game Manager, WindowManager, SurfaceFlinger y Settings). No modifica ni inyecta archivos en el APK " +
+                "VORTEX opera sobre Android 14+ a través de APIs oficiales del sistema mediante Shizuku " +
+                    "(Game Manager, WindowManager, SurfaceFlinger, NetPolicy y Settings). No modifica ni inyecta archivos en el APK " +
                     "de Free Fire ni de ningún otro juego.",
-                style = MaterialTheme.typography.bodySmall
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
             )
         }
 

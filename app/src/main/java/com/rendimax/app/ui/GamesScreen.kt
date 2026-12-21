@@ -204,13 +204,11 @@ private fun SensitivityCalibratorCard(s: UiState, vm: MainViewModel) {
             }
         }
 
-        Button(
-            onClick = vm::calibrateSensitivity,
+        PrimaryButton(
+            text = "CALIBRAR Y ACTIVAR SENSIBILIDAD",
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Neon, contentColor = Color.Black)
-        ) {
-            Text("CALIBRAR Y ACTIVAR SENSIBILIDAD", fontWeight = FontWeight.ExtraBold)
-        }
+            onClick = vm::calibrateSensitivity
+        )
 
         if (s.sensActive || s.sensX != 100 || s.sensY != 100) {
             OutlinedButton(onClick = vm::resetSensitivity, modifier = Modifier.fillMaxWidth()) {

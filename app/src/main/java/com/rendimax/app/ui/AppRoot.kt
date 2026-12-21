@@ -1,6 +1,7 @@
 package com.rendimax.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
@@ -33,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -42,7 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rendimax.app.MainViewModel
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Inicio", Icons.Filled.Home),
+    Home("Inicio", Icons.Filled.Dashboard),
     Graphics("Gráficos", Icons.Filled.Tune),
     Games("Juegos", Icons.Filled.SportsEsports),
     System("Sistema", Icons.Filled.Memory),
@@ -60,10 +60,14 @@ fun AppRoot(vm: MainViewModel) {
     }
 
     Scaffold(
-        containerColor = Color.Transparent,
+        containerColor = BgDark,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF0A0B1E)) {
+            NavigationBar(
+                containerColor = SurfaceCard,
+                tonalElevation = 0.dp,
+                modifier = Modifier.border(0.5.dp, BorderSubtle)
+            ) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
@@ -71,11 +75,11 @@ fun AppRoot(vm: MainViewModel) {
                         icon = { Icon(t.icon, contentDescription = t.label) },
                         label = { Text(t.label, fontSize = 11.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Cyan,
-                            selectedTextColor = Cyan,
-                            indicatorColor = Violet.copy(alpha = 0.25f),
-                            unselectedIconColor = TextDim,
-                            unselectedTextColor = TextDim
+                            selectedIconColor = AccentCyan,
+                            selectedTextColor = AccentCyan,
+                            indicatorColor = AccentBlue.copy(alpha = 0.22f),
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
                         )
                     )
                 }
@@ -85,7 +89,7 @@ fun AppRoot(vm: MainViewModel) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(BgTop, BgBottom)))
+                .background(BgDark)
                 .padding(pad)
                 .statusBarsPadding()
         ) {
@@ -103,14 +107,14 @@ fun AppRoot(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = {},
             confirmButton = {},
-            containerColor = CardTop,
+            containerColor = SurfaceElevated,
             text = {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(color = Cyan)
-                    Column { Text(text, color = Color.White) }
+                    CircularProgressIndicator(color = AccentCyan)
+                    Column { Text(text, color = TextPrimary) }
                 }
             }
         )

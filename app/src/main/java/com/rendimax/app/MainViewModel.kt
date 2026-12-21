@@ -17,6 +17,7 @@ import com.rendimax.app.core.ColorModeOption
 import com.rendimax.app.core.CpuSnapshot
 import com.rendimax.app.core.DeviceInfoReader
 import com.rendimax.app.core.DeviceProfile
+import com.rendimax.app.core.DnsPreset
 import com.rendimax.app.core.GameApp
 import com.rendimax.app.core.GameDetector
 import com.rendimax.app.core.GameMode
@@ -68,6 +69,9 @@ data class UiState(
     val fixedPerfEnabled: Boolean = false,
     val animPreset: AnimationPreset = AnimationPreset.FAST,
     val antiLagEnabled: Boolean = false,
+    val blursDisabled: Boolean = false,
+    val netRestrictEnabled: Boolean = false,
+    val dnsPreset: DnsPreset = DnsPreset.AUTO,
     // Gráficos
     val selectedHz: Float = 60f,
     val resolutionScale: Float = 1.0f,
@@ -136,7 +140,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sensDpiScaling = prefs.getBoolean("sens_dpi", false),
                     manualDpWidth = prefs.getInt("manual_dp", 450),
                     sensActive = prefs.getBoolean("sens_active", false),
-                    bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING)
+                    bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING),
+                    blursDisabled = store.getFlag(RestoreStore.FLAG_BLURS_OFF),
+                    netRestrictEnabled = store.getFlag(RestoreStore.FLAG_NET_RESTRICT)
                 )
             }
         }
@@ -369,12 +375,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleAntiLag(enable: Boolean) = task(
-        if (enable) "Aplicando Regedit / Tweaks Anti-Tirones…" else "Revirtiendo tweaks…"
+        if (enable) "Aplicando Tweaks Anti-Tirones…" else "Revirtiendo tweaks…"
     ) {
         val steps = optimizer.applyAntiLagTweaks(enable)
         val okCount = steps.count { it.ok }
         _state.update { it.copy(antiLagEnabled = enable && okCount > 0) }
         msg("Anti-Tirones: $okCount/${steps.size} optimizaciones aplicadas")
+    }
+
+    fun toggleDisableBlurs(disable: Boolean) = task(
+        if (disable) "Desactivando blurs de ventanas…" else "Restaurando blurs…"
+    ) {
+        val ok = optimizer.setDisableWindowBlurs(disable)
+        _state.update { it.copy(blursDisabled = disable && ok) }
+        msg(if (ok) "Blurs de ventanas ${if (disable) "desactivados (más GPU)" else "restaurados"}" else "No disponible en este equipo")
+    }
+
+    fun toggleNetRestrict(restrict: Boolean) = task(
+        if (restrict) "Bloqueando red en segundo plano…" else "Restaurando red normal…"
+    ) {
+        val ok = optimizer.setRestrictBackgroundData(restrict)
+        _state.update { it.copy(netRestrictEnabled = restrict && ok) }
+        msg(if (ok) "Red en segundo plano ${if (restrict) "bloqueada (anti-ping 999+)" else "restaurada"}" else "No se pudo cambiar política de red")
+    }
+
+    fun selectDns(preset: DnsPreset) = task("Configurando DNS ${preset.label}…") {
+        val ok = optimizer.setPrivateDns(preset)
+        if (ok) _state.update { it.copy(dnsPreset = preset) }
+        msg(if (ok) "DNS Privado: ${preset.label}" else "No se pudo cambiar DNS")
     }
 
     // ---------- Gráficos ----------
@@ -541,6 +569,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 fixedPerfEnabled = false,
                 msaa4xEnabled = false,
                 antiLagEnabled = false,
+                blursDisabled = false,
+                netRestrictEnabled = false,
+                bypassCharging = false,
+                dnsPreset = DnsPreset.AUTO,
                 resolutionScale = 1.0f,
                 saturation = 1.0f,
                 sensActive = false,

@@ -6,7 +6,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Fondo degradado violeta profundo a azul noche -->
+    <!-- Base negro grafito OLED -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,35 +15,22 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108"
-                android:startColor="#FF3A1180"
-                android:centerColor="#FF160B45"
-                android:endColor="#FF04061A" />
+                android:startColor="#FF141923"
+                android:centerColor="#FF0A0D13"
+                android:endColor="#FF05070A" />
         </aapt:attr>
     </path>
 
-    <!-- Resplandor central -->
-    <path android:pathData="M54,52m-42,0a42,42 0,1 1,84 0a42,42 0,1 1,-84 0">
+    <!-- Brillo radial metálico sutil -->
+    <path android:pathData="M54,54m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
                 android:centerX="54"
                 android:centerY="50"
-                android:gradientRadius="42"
-                android:startColor="#888C5CFF"
-                android:endColor="#008C5CFF" />
-        </aapt:attr>
-    </path>
-
-    <!-- Brillo cian inferior -->
-    <path android:pathData="M54,84m-30,0a30,14 0,1 1,60 0a30,14 0,1 1,-60 0">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="54"
-                android:centerY="84"
-                android:gradientRadius="30"
-                android:startColor="#5500E5FF"
-                android:endColor="#0000E5FF" />
+                android:gradientRadius="40"
+                android:startColor="#3300D4FF"
+                android:endColor="#0000D4FF" />
         </aapt:attr>
     </path>
 </vector>

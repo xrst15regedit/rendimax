@@ -105,7 +105,7 @@ class HudOverlayService : Service() {
             NotificationChannel(channelId, "Monitor en juego (HUD)", NotificationManager.IMPORTANCE_LOW)
         )
         val notif = Notification.Builder(this, channelId)
-            .setContentTitle("RendiMax PRO HUD activo")
+            .setContentTitle("VORTEX HUD activo")
             .setContentText("Monitoreando FPS, CPU, RAM y Temperatura en tiempo real")
             .setSmallIcon(com.rendimax.app.R.drawable.ic_stat_bolt)
             .setOngoing(true)

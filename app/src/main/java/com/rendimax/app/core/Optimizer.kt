@@ -43,6 +43,12 @@ enum class GraphicsDriverMode(val label: String, val desc: String) {
     SYSTEM("Sistema / Prerelease", "Driver gráfico interno del sistema")
 }
 
+enum class DnsPreset(val label: String, val host: String?) {
+    AUTO("Automático", null),
+    CLOUDFLARE("Cloudflare 1.1.1.1", "1dot1dot1dot1.cloudflare-dns.com"),
+    GOOGLE("Google 8.8.8.8", "dns.google")
+}
+
 data class SensitivityResult(
     val ok: Boolean,
     val pointerSpeed: Int,
@@ -294,11 +300,49 @@ class Optimizer(
         return count
     }
 
-    /** Compila el juego a código nativo rápido (`speed` / `speed-profile`) para eliminar tirones al cargar. */
-    suspend fun optimizeGameCode(pkg: String): Boolean {
+    /** Compila el juego a código nativo ARM64 (`speed` o `speed-profile`) para eliminar tirones al cargar. */
+    suspend fun optimizeGameCode(pkg: String, extreme: Boolean = true): Boolean {
         if (!pkgRegex.matches(pkg)) return false
-        val r = sh("cmd package compile -m speed-profile -f $pkg")
-        return if (r.ok) true else sh("cmd package compile -m verify -f $pkg").ok
+        val mode = if (extreme) "speed" else "speed-profile"
+        val r = sh("cmd package compile -m $mode -f $pkg")
+        return if (r.ok) true else sh("cmd package compile -m speed-profile -f $pkg").ok
+    }
+
+    /** Desactiva desenfoques (blurs) de ventanas del sistema para liberar GPU en One UI / HyperOS. */
+    suspend fun setDisableWindowBlurs(disable: Boolean): Boolean {
+        val ok = putSetting("global", "disable_window_blurs", if (disable) "1" else "0")
+        if (ok) store.setFlag(RestoreStore.FLAG_BLURS_OFF, disable)
+        return ok
+    }
+
+    /** Corta internet en segundo plano a otras apps para evitar subidas de ping a 999+ en partida. */
+    suspend fun setRestrictBackgroundData(restrict: Boolean): Boolean {
+        val r = sh("cmd netpolicy set restrict-background ${if (restrict) "true" else "false"}")
+        if (r.ok) store.setFlag(RestoreStore.FLAG_NET_RESTRICT, restrict)
+        return r.ok
+    }
+
+    /** Configura DNS Privado de baja latencia (Cloudflare / Google / Automático). */
+    suspend fun setPrivateDns(preset: DnsPreset): Boolean {
+        return if (preset.host == null) {
+            putSetting("global", "private_dns_mode", "opportunistic")
+        } else {
+            val a = putSetting("global", "private_dns_mode", "hostname")
+            val b = putSetting("global", "private_dns_specifier", preset.host)
+            a && b
+        }
+    }
+
+    /** Congela procesos en caché y limita procesos ociosos en RAM para dejar memoria libre al juego. */
+    suspend fun setAggressiveRamPolicy(enable: Boolean): Boolean {
+        val a = putSetting("global", "cached_apps_freezer", if (enable) "enabled" else "default")
+        val b = if (enable) {
+            sh("device_config put activity_manager max_cached_processes 4").ok
+        } else {
+            sh("device_config delete activity_manager max_cached_processes").ok
+        }
+        store.setFlag(RestoreStore.FLAG_MAX_CACHED, enable && b)
+        return a || b
     }
 
     /** Activa o desactiva el modo Wi-Fi de baja latencia para reducir el ping en partidas online. */
@@ -351,6 +395,8 @@ class Optimizer(
                 step("Pantalla a Hz máximos") { setMaxRefresh() }
                 step("Desactivar ahorro de batería") { setBatterySaver(false) }
                 step("Animaciones ultra rápidas (0.25x)") { setAnimations("0.25") }
+                step("Desactivar blurs de ventanas (más GPU)") { setDisableWindowBlurs(true) }
+                step("Congelar procesos en caché (más RAM)") { setAggressiveRamPolicy(true) }
                 step("Rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
                 step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
                 step("Modo juego: Rendimiento") { setGamesMode(pkgs, GameMode.PERFORMANCE) > 0 || pkgs.isEmpty() }
@@ -637,7 +683,9 @@ class Optimizer(
         }
 
         step("FPS al máximo (${rate.toInt()} Hz)") { setMaxRefresh() }
-        step("Animaciones rápidas (0.5x)") { setAnimations("0.5") }
+        step("Animaciones ultra rápidas (0.25x)") { setAnimations("0.25") }
+        step("Desactivar blurs de ventana (libera GPU)") { setDisableWindowBlurs(true) }
+        step("Congelador de apps en caché") { setAggressiveRamPolicy(true) }
         step("Modo rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
         step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
         step("Desactivar ahorro de batería") { setBatterySaver(false) }
@@ -701,6 +749,17 @@ class Optimizer(
             store.setFlag(RestoreStore.FLAG_BYPASS_CHARGING, false)
             n++
         }
+        if (store.getFlag(RestoreStore.FLAG_NET_RESTRICT)) {
+            sh("cmd netpolicy set restrict-background false")
+            store.setFlag(RestoreStore.FLAG_NET_RESTRICT, false)
+            n++
+        }
+        if (store.getFlag(RestoreStore.FLAG_MAX_CACHED)) {
+            sh("device_config delete activity_manager max_cached_processes")
+            store.setFlag(RestoreStore.FLAG_MAX_CACHED, false)
+            n++
+        }
+        store.setFlag(RestoreStore.FLAG_BLURS_OFF, false)
         for (pkg in store.getSet(RestoreStore.SET_GAME_OVERLAYS)) {
             sh("device_config delete game_overlay $pkg")
             sh("cmd game downscale disable $pkg")
