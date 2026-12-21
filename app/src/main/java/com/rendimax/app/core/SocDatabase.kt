@@ -173,4 +173,62 @@ object SocDatabase {
             .joinToString(" ")
             .ifBlank { hardware.ifBlank { "Procesador ARM64" } }
     }
+
+    /**
+     * Estima/identifica la GPU comercial a partir del SoC o las propiedades EGL/Vulkan.
+     */
+    fun resolveGpu(socName: String, eglProp: String = "", vulkanProp: String = ""): String {
+        val s = socName.uppercase(Locale.ROOT)
+        val e = "$eglProp $vulkanProp".uppercase(Locale.ROOT)
+
+        return when {
+            // Qualcomm Adreno
+            s.contains("8 ELITE") -> "Adreno 830"
+            s.contains("8 GEN 3") -> "Adreno 750"
+            s.contains("8S GEN 3") -> "Adreno 735"
+            s.contains("8 GEN 2") -> "Adreno 740"
+            s.contains("8+ GEN 1") || s.contains("8 GEN 1") -> "Adreno 730"
+            s.contains("888") -> "Adreno 660"
+            s.contains("865") || s.contains("870") -> "Adreno 650"
+            s.contains("7+ GEN 3") -> "Adreno 732"
+            s.contains("7S GEN 3") -> "Adreno 810"
+            s.contains("7 GEN 3") -> "Adreno 720"
+            s.contains("7+ GEN 2") -> "Adreno 725"
+            s.contains("7S GEN 2") -> "Adreno 710"
+            s.contains("778G") -> "Adreno 642L"
+            s.contains("6 GEN 3") -> "Adreno 710"
+            s.contains("6 GEN 1") -> "Adreno 710"
+            s.contains("695") || s.contains("6S GEN 3") -> "Adreno 619"
+            s.contains("680") || s.contains("685") -> "Adreno 610"
+            s.contains("4 GEN 2") -> "Adreno 613"
+            s.contains("SNAPDRAGON") -> "Qualcomm Adreno"
+            // Samsung Exynos
+            s.contains("EXYNOS 2400") -> "Xclipse 940"
+            s.contains("EXYNOS 2200") -> "Xclipse 920"
+            s.contains("EXYNOS 1580") -> "Xclipse 540"
+            s.contains("EXYNOS 1480") -> "Xclipse 530"
+            s.contains("EXYNOS 1380") || s.contains("EXYNOS 1330") || s.contains("EXYNOS 1280") -> "ARM Mali-G68"
+            s.contains("EXYNOS 850") -> "ARM Mali-G52"
+            // MediaTek Dimensity / Helio
+            s.contains("DIMENSITY 9400") -> "Immortalis-G925"
+            s.contains("DIMENSITY 9300") -> "Immortalis-G720"
+            s.contains("DIMENSITY 9200") -> "Immortalis-G715"
+            s.contains("DIMENSITY 8300") -> "ARM Mali-G615"
+            s.contains("DIMENSITY 7300") -> "ARM Mali-G615"
+            s.contains("DIMENSITY 7200") -> "ARM Mali-G610"
+            s.contains("DIMENSITY 6100") || s.contains("DIMENSITY 6300") -> "ARM Mali-G57 MC2"
+            s.contains("HELIO G99") || s.contains("HELIO G100") -> "ARM Mali-G57 MC2"
+            s.contains("HELIO G96") -> "ARM Mali-G57 MC2"
+            s.contains("HELIO G90") || s.contains("HELIO G95") -> "ARM Mali-G76 MC4"
+            s.contains("HELIO G80") || s.contains("HELIO G85") || s.contains("HELIO G88") || s.contains("HELIO G91") -> "ARM Mali-G52 MC2"
+            s.contains("HELIO G35") || s.contains("HELIO G37") || s.contains("HELIO P35") -> "PowerVR GE8320"
+            s.contains("T606") || s.contains("T612") || s.contains("T616") -> "ARM Mali-G57"
+            s.contains("TENSOR") -> "ARM Immortalis / Mali"
+            e.contains("ADRENO") -> "Qualcomm Adreno"
+            e.contains("MALI") -> "ARM Mali"
+            e.contains("POWERVR") -> "PowerVR"
+            e.contains("XCLIPSE") -> "Samsung Xclipse"
+            else -> "GPU Integrada"
+        }
+    }
 }

@@ -18,6 +18,12 @@ enum class GameMode(val cmd: String, val label: String, val desc: String) {
     BATTERY("battery", "Ahorro", "Reduce carga térmica y consumo de batería")
 }
 
+enum class QuickPowerProfile(val label: String, val desc: String) {
+    BATTERY("Batería", "60 Hz, ahorro activo y menor calor"),
+    BALANCE("Balance", "Equilibrio fluido para jugar sin calentar"),
+    MAX("Máximo", "FPS estables, rendimiento fijo, cero logs y RAM limpia")
+}
+
 enum class AnimationPreset(val scale: String, val label: String) {
     OFF("0.0", "0x (Sin anim.)"),
     ULTRA("0.25", "0.25x (Ultra)"),
@@ -304,6 +310,62 @@ class Optimizer(
     }
 
     /**
+     * Carga directa sin calentar (Bypass Charging / Pause USB Power Delivery).
+     * En Samsung One UI usa `settings put system pass_through 1/0` (requiere cargador rápido PD).
+     * Devuelve true si el sistema aceptó el ajuste.
+     */
+    suspend fun setBypassCharging(enabled: Boolean): Boolean {
+        val v = if (enabled) "1" else "0"
+        val ok = putSetting("system", "pass_through", v)
+        if (ok) store.setFlag(RestoreStore.FLAG_BYPASS_CHARGING, enabled)
+        return ok
+    }
+
+    /**
+     * Aplica un perfil rápido de potencia estilo Voids ADB: Batería / Balance / Máximo.
+     */
+    suspend fun applyQuickPowerProfile(
+        profile: QuickPowerProfile,
+        games: List<GameApp>
+    ): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        val pkgs = games.map { it.pkg }
+        when (profile) {
+            QuickPowerProfile.BATTERY -> {
+                step("Activar ahorro de batería") { setBatterySaver(true) }
+                step("Pantalla a 60 Hz") { setRefreshRate(60f, 60f) }
+                step("Desactivar rendimiento fijo") { setFixedPerformance(false) }
+                step("Modo juego: Ahorro") { setGamesMode(pkgs, GameMode.BATTERY) > 0 || pkgs.isEmpty() }
+            }
+            QuickPowerProfile.BALANCE -> {
+                step("Desactivar ahorro de batería") { setBatterySaver(false) }
+                step("Animaciones 0.5x") { setAnimations("0.5") }
+                step("Desactivar rendimiento fijo") { setFixedPerformance(false) }
+                step("Modo juego: Estándar") { setGamesMode(pkgs, GameMode.STANDARD) > 0 || pkgs.isEmpty() }
+            }
+            QuickPowerProfile.MAX -> {
+                step("Pantalla a Hz máximos") { setMaxRefresh() }
+                step("Desactivar ahorro de batería") { setBatterySaver(false) }
+                step("Animaciones ultra rápidas (0.25x)") { setAnimations("0.25") }
+                step("Rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+                step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
+                step("Modo juego: Rendimiento") { setGamesMode(pkgs, GameMode.PERFORMANCE) > 0 || pkgs.isEmpty() }
+                step("Cerrar apps en segundo plano") {
+                    val apps = listBackgroundApps(exclude = pkgs.toSet())
+                    killApps(apps.map { it.pkg })
+                    true
+                }
+                step("Limpiar caché") { trimCaches() }
+            }
+        }
+        return steps
+    }
+
+    /**
      * Tweaks profundos del sistema ("Regedit Anti-Lag"):
      * desactiva logs internos que consumen CPU, activa Wi-Fi baja latencia, prioriza renderizado GPU
      * y limpia procesos zombis.
@@ -340,46 +402,57 @@ class Optimizer(
 
     /**
      * Calibra la respuesta táctil del celular y la sensibilidad efectiva dentro del juego
-     * a partir de los ejes X (50..200%) e Y (50..200%):
+     * a partir de los ejes X (50..2000%) e Y (50..2000%):
      * - Ajusta `pointer_speed` (-7 a +7)
      * - Activa el modo de alta sensibilidad de panel OEM (`touch_sensitivity_mode` Samsung, etc.)
-     * - Calibra `long_press_timeout` y `multi_press_timeout` con el eje Y (levantamiento rápido de mira)
-     * - Opcionalmente aplica escalado seguro de DPI (`wm density`) para cambiar de verdad el giro X/Y en el juego.
+     * - Calibra `long_press_timeout` y `multi_press_timeout` con el eje Y
+     * - Permite elegir un Ancho mínimo (dp) / DPI MANUAL exacto (`manualDpWidth`) o automático.
      */
     suspend fun applySensitivityCalibration(
         xPercent: Int,
         yPercent: Int,
         applyDpiScaling: Boolean,
         nativeWidthPx: Int,
-        nativeDensityDpi: Int
+        nativeDensityDpi: Int,
+        manualDpWidth: Int? = null
     ): SensitivityResult {
-        val x = xPercent.coerceIn(50, 200)
-        val y = yPercent.coerceIn(50, 200)
+        val x = xPercent.coerceIn(50, 2000)
+        val y = yPercent.coerceIn(50, 2000)
 
-        // Velocidad de puntero del sistema (-7..+7), ponderando X (giro) e Y (alzada de mira)
+        // Velocidad de puntero del sistema (-7..+7), escala progresiva de 50 a 2000
         val weighted = (x * 0.45f + y * 0.55f)
-        val pointerSpeed = (((weighted - 100f) / 100f) * 7f).roundToInt().coerceIn(-7, 7)
+        val pointerSpeed = when {
+            weighted < 100f -> (((weighted - 100f) / 50f) * 3f).roundToInt().coerceIn(-7, -1)
+            weighted <= 250f -> (((weighted - 100f) / 150f) * 4f).roundToInt().coerceIn(0, 4)
+            else -> (4 + ((weighted - 250f) / 1750f) * 3f).roundToInt().coerceIn(4, 7)
+        }
         val okPointer = putSetting("system", "pointer_speed", pointerSpeed.toString())
 
-        // Tiempos de reacción táctil guiados por el eje Y (a mayor Y, respuesta más instantánea al disparar y subir mira)
-        val longPressMs = (400 - ((y - 100) * 2.1f).roundToInt()).coerceIn(160, 600)
-        val multiPressMs = (300 - ((x - 100) * 1.2f).roundToInt()).coerceIn(140, 450)
+        // Tiempos de reacción táctil guiados por el eje Y
+        val longPressMs = (400 - (((y - 100).coerceAtMost(900)) * 0.27f).roundToInt()).coerceIn(150, 600)
+        val multiPressMs = (300 - (((x - 100).coerceAtMost(900)) * 0.18f).roundToInt()).coerceIn(130, 450)
         val okLongPress = putSetting("secure", "long_press_timeout", longPressMs.toString())
         putSetting("secure", "multi_press_timeout", multiPressMs.toString())
 
         // Activar alta sensibilidad del panel táctil en Samsung One UI / Xiaomi / OEMs compatibles
         val highPanelTouch = if (x > 105 || y > 105) "1" else "0"
-        putSetting("system", "touch_sensitivity_mode", highPanelTouch) // Samsung One UI
+        putSetting("system", "touch_sensitivity_mode", highPanelTouch)
         putSetting("secure", "touch_blocking_period", "0.0")
 
         var appliedDpi: Int? = null
         var effectiveDp: Int? = null
 
         if (applyDpiScaling && nativeDensityDpi > 120) {
-            // A mayor sensibilidad X/Y -> menor densityDpi -> mayor "Ancho mínimo (dp)" -> giro más rápido en el juego.
-            // Rango seguro: entre 0.78x y 1.20x del DPI nativo para no deformar jamás la pantalla de bloqueo.
-            val factor = (100f / weighted).coerceIn(0.78f, 1.20f)
-            val targetDpi = (nativeDensityDpi * factor).roundToInt().coerceIn(240, 640)
+            val targetDpi = if (manualDpWidth != null && manualDpWidth >= 280) {
+                val safeDp = manualDpWidth.coerceIn(280, 960)
+                ((nativeWidthPx * 160f) / safeDp).roundToInt().coerceIn(180, 640)
+            } else {
+                val normFactor = when {
+                    weighted <= 200f -> (100f / weighted).coerceIn(0.75f, 1.20f)
+                    else -> (0.75f - ((weighted - 200f) / 1800f) * 0.18f).coerceIn(0.57f, 0.75f)
+                }
+                (nativeDensityDpi * normFactor).roundToInt().coerceIn(200, 640)
+            }
             if (sh("wm density $targetDpi").ok) {
                 store.setFlag(RestoreStore.FLAG_WM_DENSITY, true)
                 appliedDpi = targetDpi
@@ -584,6 +657,11 @@ class Optimizer(
         if (store.getFlag(RestoreStore.FLAG_WIFI_LOW_LATENCY)) {
             sh("cmd wifi force-low-latency-mode disabled")
             store.setFlag(RestoreStore.FLAG_WIFI_LOW_LATENCY, false)
+            n++
+        }
+        if (store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING)) {
+            sh("settings put system pass_through 0")
+            store.setFlag(RestoreStore.FLAG_BYPASS_CHARGING, false)
             n++
         }
         for (pkg in store.getSet(RestoreStore.SET_GAME_OVERLAYS)) {

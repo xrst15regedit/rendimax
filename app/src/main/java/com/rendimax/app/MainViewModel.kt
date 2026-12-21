@@ -23,6 +23,7 @@ import com.rendimax.app.core.GameMode
 import com.rendimax.app.core.GraphicsDriverMode
 import com.rendimax.app.core.MemSnapshot
 import com.rendimax.app.core.Optimizer
+import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.core.SensitivityResult
 import com.rendimax.app.core.StorageSnapshot
@@ -61,6 +62,8 @@ data class UiState(
     val games: List<GameApp> = emptyList(),
     val selectedGames: Set<String> = emptySet(),
     // Rendimiento
+    val quickProfile: QuickPowerProfile = QuickPowerProfile.BALANCE,
+    val bypassCharging: Boolean = false,
     val activeGameMode: GameMode = GameMode.PERFORMANCE,
     val fixedPerfEnabled: Boolean = false,
     val animPreset: AnimationPreset = AnimationPreset.FAST,
@@ -78,7 +81,8 @@ data class UiState(
     // Sensibilidad X / Y
     val sensX: Int = 125,
     val sensY: Int = 135,
-    val sensDpiScaling: Boolean = true,
+    val sensDpiScaling: Boolean = false,
+    val manualDpWidth: Int = 450,
     val sensActive: Boolean = false,
     val lastSensResult: SensitivityResult? = null,
     // Memoria y sistema
@@ -129,8 +133,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     antiLagEnabled = store.getFlag(RestoreStore.FLAG_WIFI_LOW_LATENCY),
                     sensX = prefs.getInt("sens_x", 125),
                     sensY = prefs.getInt("sens_y", 135),
-                    sensDpiScaling = prefs.getBoolean("sens_dpi", true),
-                    sensActive = prefs.getBoolean("sens_active", false)
+                    sensDpiScaling = prefs.getBoolean("sens_dpi", false),
+                    manualDpWidth = prefs.getInt("manual_dp", 450),
+                    sensActive = prefs.getBoolean("sens_active", false),
+                    bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING)
                 )
             }
         }
@@ -284,6 +290,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         msg("Listo: ${report.freedMb} MB liberados, ${report.killedApps} apps cerradas")
     }
 
+    fun selectQuickProfile(profile: QuickPowerProfile) = task("Activando perfil ${profile.label}…") {
+        val games = _state.value.games.filter { it.pkg in _state.value.selectedGames }
+        val steps = optimizer.applyQuickPowerProfile(profile, games)
+        _state.update {
+            it.copy(
+                quickProfile = profile,
+                activeGameMode = when (profile) {
+                    QuickPowerProfile.BATTERY -> GameMode.BATTERY
+                    QuickPowerProfile.BALANCE -> GameMode.STANDARD
+                    QuickPowerProfile.MAX -> GameMode.PERFORMANCE
+                },
+                fixedPerfEnabled = profile == QuickPowerProfile.MAX && store.getFlag(RestoreStore.FLAG_FIXED_PERF)
+            )
+        }
+        msg("Perfil ${profile.label}: ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
+    }
+
+    fun toggleBypassCharging(enable: Boolean) = task(
+        if (enable) "Activando Carga Directa sin calentar…" else "Desactivando Carga Directa…"
+    ) {
+        val ok = optimizer.setBypassCharging(enable)
+        _state.update { it.copy(bypassCharging = enable && ok) }
+        msg(
+            if (ok) {
+                if (enable) "Carga Directa ACTIVADA (requiere cargador rápido PD)"
+                else "Carga Directa desactivada"
+            } else {
+                "Tu modelo o cargador no soporta Bypass Charging por sistema"
+            }
+        )
+    }
+
     fun selectGameMode(mode: GameMode) = task("Aplicando modo ${mode.label}…") {
         val pkgs = targetGamePkgs()
         val applied = optimizer.setGamesMode(pkgs, mode)
@@ -404,8 +442,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Calibrador de Sensibilidad X / Y ----------
 
-    fun updateSensitivityDraft(x: Int, y: Int, dpiScaling: Boolean) {
-        _state.update { it.copy(sensX = x, sensY = y, sensDpiScaling = dpiScaling) }
+    fun updateSensitivityDraft(x: Int, y: Int, dpiScaling: Boolean, manualDp: Int = _state.value.manualDpWidth) {
+        _state.update { it.copy(sensX = x, sensY = y, sensDpiScaling = dpiScaling, manualDpWidth = manualDp) }
     }
 
     fun calibrateSensitivity() = task("Calibrando sensibilidad X/Y en sistema y juego…") {
@@ -416,12 +454,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             yPercent = s.sensY,
             applyDpiScaling = s.sensDpiScaling,
             nativeWidthPx = d?.nativeWidth ?: 1080,
-            nativeDensityDpi = d?.nativeDensityDpi ?: 420
+            nativeDensityDpi = d?.nativeDensityDpi ?: 420,
+            manualDpWidth = if (s.sensDpiScaling) s.manualDpWidth else null
         )
         prefs.edit()
             .putInt("sens_x", s.sensX)
             .putInt("sens_y", s.sensY)
             .putBoolean("sens_dpi", s.sensDpiScaling)
+            .putInt("manual_dp", s.manualDpWidth)
             .putBoolean("sens_active", res.ok)
             .apply()
         _state.update { it.copy(sensActive = res.ok, lastSensResult = res) }

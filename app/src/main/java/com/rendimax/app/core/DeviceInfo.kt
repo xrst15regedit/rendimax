@@ -30,6 +30,7 @@ data class DeviceProfile(
     val androidVersion: String,
     val sdk: Int,
     val soc: String,               // Ej: "Qualcomm Snapdragon 6 Gen 3"
+    val gpu: String,               // Ej: "Adreno 710"
     val cpuCores: Int,
     val cpuMaxGhz: Float,
     val ramCommercialGb: Int,      // Ej: 8 (GB físicos instalados: 2, 3, 4, 6, 8, 12, 16, 24)
@@ -414,6 +415,11 @@ object DeviceInfoReader {
             hardware = Build.HARDWARE,
             boardProp = boardProp
         )
+        val gpuName = SocDatabase.resolveGpu(
+            socName = socName,
+            eglProp = extraProps["ro.hardware.egl"] ?: prop("ro.hardware.egl"),
+            vulkanProp = extraProps["ro.hardware.vulkan"] ?: prop("ro.hardware.vulkan")
+        )
 
         val storageSnap = storage()
         val (w, h, dpi) = screenMetrics(ctx)
@@ -428,6 +434,7 @@ object DeviceInfoReader {
             androidVersion = Build.VERSION.RELEASE,
             sdk = Build.VERSION.SDK_INT,
             soc = socName,
+            gpu = gpuName,
             cpuCores = cpuSnap.cores,
             cpuMaxGhz = if (cpuSnap.maxMhz > 0) cpuSnap.maxMhz / 1000f else 0f,
             ramCommercialGb = commRamGb,
@@ -446,7 +453,7 @@ object DeviceInfoReader {
     suspend fun readPrivilegedProps(shell: Shell): Map<String, String> {
         val map = HashMap<String, String>()
         val script = """
-            for p in ro.product.marketname ro.product.vendor.marketname ro.product.odm.marketname ro.vendor.oplus.market.name ro.config.marketing_name ro.boot.ddr_size ro.boot.ram_size ro.boot.memsize ro.vendor.ramsize ro.board.platform ro.hardware.chipname; do
+            for p in ro.product.marketname ro.product.vendor.marketname ro.product.odm.marketname ro.vendor.oplus.market.name ro.config.marketing_name ro.boot.ddr_size ro.boot.ram_size ro.boot.memsize ro.vendor.ramsize ro.board.platform ro.hardware.chipname ro.hardware.egl ro.hardware.vulkan; do
               v=${'$'}(getprop ${'$'}p)
               [ -n "${'$'}v" ] && echo "${'$'}p=${'$'}v"
             done

@@ -46,6 +46,7 @@ import com.rendimax.app.MainViewModel
 import com.rendimax.app.UiState
 import com.rendimax.app.core.AnimationPreset
 import com.rendimax.app.core.GameMode
+import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.shizuku.SHIZUKU_PACKAGE
 import com.rendimax.app.shizuku.ShizukuStatus
 import java.util.Locale
@@ -135,6 +136,7 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     String.format(Locale.US, " · %d núcleos (%.2f GHz)", d.cpuCores, d.cpuMaxGhz)
                 } else " · ${d.cpuCores} núcleos"
                 KeyValue("Procesador", d.soc)
+                KeyValue("GPU", d.gpu)
                 KeyValue("Arquitectura CPU", cpuExtra.removePrefix(" · "))
                 val zramLabel = if (d.zramMb >= 512) {
                     String.format(Locale.US, " + %.0f GB Virtual", d.zramMb / 1024f)
@@ -192,6 +194,24 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             }
         }
 
+        // Selector rápido estilo Voids ADB: Batería / Balance / Máximo
+        Panel(title = "Perfil de Potencia") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickPowerProfile.entries.forEach { profile ->
+                    FilterChip(
+                        selected = s.quickProfile == profile,
+                        onClick = { vm.selectQuickProfile(profile) },
+                        label = { Text(profile.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+            Text(
+                s.quickProfile.desc,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // Botón principal 1 toque
         Button(
             onClick = vm::fullBoost,
@@ -242,6 +262,22 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     )
                 }
                 Switch(checked = s.fixedPerfEnabled, onCheckedChange = vm::toggleFixedPerformance)
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Carga Directa sin calentar (Bypass)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "Alimenta el celular directo al jugar enchufado (Samsung One UI con cargador rápido PD)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = s.bypassCharging, onCheckedChange = vm::toggleBypassCharging)
             }
 
             Row(

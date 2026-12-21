@@ -118,67 +118,90 @@ private fun SensitivityCalibratorCard(s: UiState, vm: MainViewModel) {
         // Presets rápidos de calibración
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = s.sensX == 90 && s.sensY == 95,
-                onClick = { vm.updateSensitivityDraft(90, 95, s.sensDpiScaling) },
-                label = { Text("Control Preciso", fontSize = 11.sp) }
+                selected = s.sensX == 120 && s.sensY == 140,
+                onClick = { vm.updateSensitivityDraft(120, 140, s.sensDpiScaling, s.manualDpWidth) },
+                label = { Text("Preciso", fontSize = 11.sp) }
             )
             FilterChip(
-                selected = s.sensX == 115 && s.sensY == 125,
-                onClick = { vm.updateSensitivityDraft(115, 125, s.sensDpiScaling) },
+                selected = s.sensX == 250 && s.sensY == 300,
+                onClick = { vm.updateSensitivityDraft(250, 300, s.sensDpiScaling, s.manualDpWidth) },
                 label = { Text("Equilibrado", fontSize = 11.sp) }
             )
             FilterChip(
-                selected = s.sensX == 135 && s.sensY == 160,
-                onClick = { vm.updateSensitivityDraft(135, 160, s.sensDpiScaling) },
+                selected = s.sensX == 500 && s.sensY == 750,
+                onClick = { vm.updateSensitivityDraft(500, 750, s.sensDpiScaling, s.manualDpWidth) },
                 label = { Text("Alzar Mira (Y+)", fontSize = 11.sp) }
             )
             FilterChip(
-                selected = s.sensX == 165 && s.sensY == 175,
-                onClick = { vm.updateSensitivityDraft(165, 175, s.sensDpiScaling) },
+                selected = s.sensX == 1200 && s.sensY == 1500,
+                onClick = { vm.updateSensitivityDraft(1200, 1500, s.sensDpiScaling, s.manualDpWidth) },
                 label = { Text("Insano 360°", fontSize = 11.sp) }
             )
         }
 
-        // Eje X (Horizontal)
+        // Eje X (Horizontal) hasta 2000%
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Eje X · Horizontal (Giro de cámara)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             Text("${s.sensX}%", color = Neon, fontWeight = FontWeight.ExtraBold)
         }
         Slider(
             value = s.sensX.toFloat(),
-            onValueChange = { vm.updateSensitivityDraft(it.roundToInt(), s.sensY, s.sensDpiScaling) },
-            valueRange = 50f..200f
+            onValueChange = { vm.updateSensitivityDraft(it.roundToInt(), s.sensY, s.sensDpiScaling, s.manualDpWidth) },
+            valueRange = 50f..2000f
         )
 
-        // Eje Y (Vertical)
+        // Eje Y (Vertical) hasta 2000%
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Eje Y · Vertical (Alzar mira / Disparo)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             Text("${s.sensY}%", color = Cyan, fontWeight = FontWeight.ExtraBold)
         }
         Slider(
             value = s.sensY.toFloat(),
-            onValueChange = { vm.updateSensitivityDraft(s.sensX, it.roundToInt(), s.sensDpiScaling) },
-            valueRange = 50f..200f
+            onValueChange = { vm.updateSensitivityDraft(s.sensX, it.roundToInt(), s.sensDpiScaling, s.manualDpWidth) },
+            valueRange = 50f..2000f
         )
 
-        // Switch de DPI táctil real para el juego
+        // Switch de DPI manual editable
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Escalar DPI para sensibilidad del juego", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("Cambiar DPI manual (Ancho mínimo)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text(
-                    "Ancho mínimo: $baseDp dp → $previewDp dp (rango seguro sin desconfigurar pantalla)",
+                    "Fábrica: $baseDp dp · Actual elegido: ${s.manualDpWidth} dp",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(
                 checked = s.sensDpiScaling,
-                onCheckedChange = { vm.updateSensitivityDraft(s.sensX, s.sensY, it) }
+                onCheckedChange = { vm.updateSensitivityDraft(s.sensX, s.sensY, it, s.manualDpWidth) }
             )
+        }
+
+        if (s.sensDpiScaling) {
+            Slider(
+                value = s.manualDpWidth.toFloat().coerceIn(320f, 800f),
+                onValueChange = { vm.updateSensitivityDraft(s.sensX, s.sensY, true, it.roundToInt()) },
+                valueRange = 320f..800f
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { vm.updateSensitivityDraft(s.sensX, s.sensY, true, (s.manualDpWidth - 10).coerceAtLeast(320)) }) {
+                    Text("-10", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = { vm.updateSensitivityDraft(s.sensX, s.sensY, true, (s.manualDpWidth + 10).coerceAtMost(800)) }) {
+                    Text("+10", fontSize = 11.sp)
+                }
+                listOf(420, 480, 560, 650).forEach { dpPreset ->
+                    FilterChip(
+                        selected = s.manualDpWidth == dpPreset,
+                        onClick = { vm.updateSensitivityDraft(s.sensX, s.sensY, true, dpPreset) },
+                        label = { Text("$dpPreset dp", fontSize = 11.sp) }
+                    )
+                }
+            }
         }
 
         Button(
