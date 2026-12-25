@@ -16,6 +16,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,8 +41,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -49,10 +55,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -63,28 +72,33 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rendimax.app.R
+import kotlinx.coroutines.delay
 
-// ---------- Paleta OLED Carbono Pro (estilo Void ADB / Zayon) ----------
-// Alto contraste estricto: texto siempre blanco/plata sobre superficies carbono oscuro.
-val BgDark = Color(0xFF080A0E)
-val SurfaceCard = Color(0xFF11151D)
-val SurfaceElevated = Color(0xFF171C27)
-val BorderSubtle = Color(0xFF232A38)
+// ---------- Paleta Deep-Space Ice Glass (inspirada en Zayon Game Space) ----------
+val BgDark = Color(0xFF060A10)
+val BgHalo = Color(0xFF0E2338)
+val SurfaceCard = Color(0xFF0E1520)
+val SurfaceElevated = Color(0xFF141E2D)
+val BorderSubtle = Color(0xFF1F2D42)
+val BorderGlow = Color(0xFF3E7CA6)
 
-val TextPrimary = Color(0xFFF3F6FA)
-val TextSecondary = Color(0xFF8E99AD)
+val TextPrimary = Color(0xFFF3F8FC)
+val TextSecondary = Color(0xFF8EA4BC)
+val OnIce = Color(0xFF05131E)
 
-val AccentCyan = Color(0xFF00D4FF)
-val AccentBlue = Color(0xFF2563EB)
-val AccentGreen = Color(0xFF10B981)
+val IceBlue = Color(0xFF7DD3FC)
+val IceBright = Color(0xFFA5E3FF)
+val AccentCyan = IceBlue
+val AccentBlue = Color(0xFF38BDF8)
+val AccentGreen = Color(0xFF22C55E)
 val AccentAmber = Color(0xFFF59E0B)
 val AccentRed = Color(0xFFEF4444)
 
-// Alias de compatibilidad con pantallas existentes (todos con alto contraste)
+// Alias para pantallas secundarias
 val Neon = AccentGreen
-val Cyan = AccentCyan
+val Cyan = IceBlue
 val Violet = AccentBlue
-val Pink = AccentCyan
+val Pink = IceBlue
 val Amber = AccentAmber
 val Warn = AccentAmber
 val Danger = AccentRed
@@ -94,25 +108,26 @@ val BgBottom = BgDark
 val CardTop = SurfaceCard
 val CardBottom = SurfaceCard
 
-val PrimaryActionBrush: Brush = Brush.horizontalGradient(listOf(AccentBlue, AccentCyan))
+val IceButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF72CFFF), Color(0xFFA8E4FF)))
+val PrimaryActionBrush: Brush = IceButtonBrush
 
 private val Scheme = darkColorScheme(
-    primary = AccentBlue,
-    onPrimary = Color.White,
-    secondary = AccentCyan,
-    onSecondary = Color(0xFF041018),
+    primary = IceBlue,
+    onPrimary = OnIce,
+    secondary = AccentBlue,
+    onSecondary = OnIce,
     tertiary = AccentGreen,
-    onTertiary = Color(0xFF03140E),
+    onTertiary = OnIce,
     background = BgDark,
     onBackground = TextPrimary,
     surface = SurfaceCard,
     onSurface = TextPrimary,
     surfaceVariant = SurfaceElevated,
     onSurfaceVariant = TextSecondary,
-    primaryContainer = Color(0xFF162844),
-    onPrimaryContainer = TextPrimary,
-    secondaryContainer = Color(0xFF162844),
-    onSecondaryContainer = AccentCyan,
+    primaryContainer = Color(0xFF132C44),
+    onPrimaryContainer = IceBright,
+    secondaryContainer = Color(0xFF15293E),
+    onSecondaryContainer = IceBlue,
     outline = BorderSubtle,
     error = AccentRed,
     onError = Color.White
@@ -127,8 +142,8 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 700f),
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 680f),
         label = "bounce"
     )
     this
@@ -144,7 +159,7 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
         )
 }
 
-/** Tarjeta técnica sobria con borde 1dp y texto siempre legible. */
+/** Tarjeta Glass oscura con borde fino azul hielo. */
 @Composable
 fun Panel(
     modifier: Modifier = Modifier,
@@ -152,14 +167,18 @@ fun Panel(
     accent: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
-    val borderColor = accent?.copy(alpha = 0.55f) ?: BorderSubtle
+    val shape = RoundedCornerShape(20.dp)
+    val borderBrush = if (accent != null) {
+        Brush.linearGradient(listOf(accent.copy(alpha = 0.6f), BorderSubtle))
+    } else {
+        Brush.linearGradient(listOf(BorderGlow.copy(alpha = 0.32f), BorderSubtle.copy(alpha = 0.7f)))
+    }
     Column(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(SurfaceCard)
-            .border(1.dp, borderColor, shape)
+            .background(Brush.verticalGradient(listOf(SurfaceElevated.copy(alpha = 0.85f), SurfaceCard)))
+            .border(1.dp, borderBrush, shape)
             .padding(16.dp)
             .animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -170,15 +189,15 @@ fun Panel(
                     Modifier
                         .size(width = 3.dp, height = 14.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(accent ?: AccentCyan)
+                        .background(accent ?: IceBlue)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     title.uppercase(),
-                    color = TextPrimary,
-                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
+                    letterSpacing = 1.2.sp
                 )
             }
         }
@@ -205,7 +224,6 @@ fun KeyValue(key: String, value: String) {
     }
 }
 
-/** Cabecera de pantalla limpia y profesional. */
 @Composable
 fun GradientText(
     text: String,
@@ -217,27 +235,31 @@ fun GradientText(
         color = TextPrimary,
         fontSize = fontSize,
         fontWeight = fontWeight,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.4).sp
     )
 }
 
 @Composable
-fun PillBadge(text: String, color: Color = AccentCyan) {
+fun PillBadge(text: String, color: Color = IceBlue) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(50))
             .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
-        Text(text, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text(text, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
     }
 }
 
 @Composable
 fun AppLogo(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
-    Box(modifier.clip(shape).border(1.dp, BorderSubtle, shape)) {
+    val shape = CircleShape
+    Box(
+        modifier
+            .clip(shape)
+            .border(1.5.dp, Brush.linearGradient(listOf(IceBright, BorderSubtle)), shape)
+    ) {
         Image(
             painterResource(R.drawable.ic_launcher_background),
             contentDescription = null,
@@ -250,8 +272,8 @@ fun AppLogo(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = 1.35f
-                    scaleY = 1.35f
+                    scaleX = 1.38f
+                    scaleY = 1.38f
                 }
         )
     }
@@ -259,14 +281,14 @@ fun AppLogo(modifier: Modifier = Modifier) {
 
 @Composable
 fun StatusPill(text: String, active: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    val accent = if (active) AccentGreen else TextSecondary
+    val shape = RoundedCornerShape(50)
+    val accent = if (active) AccentGreen else IceBlue
     Row(
         Modifier
             .bounceClick(onClick = onClick)
             .clip(shape)
             .background(if (active) AccentGreen.copy(alpha = 0.14f) else SurfaceElevated)
-            .border(1.dp, if (active) AccentGreen.copy(alpha = 0.6f) else BorderSubtle, shape)
+            .border(1.dp, if (active) AccentGreen.copy(alpha = 0.55f) else BorderSubtle, shape)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -276,13 +298,13 @@ fun StatusPill(text: String, active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Botón principal sólido de alto contraste (siempre texto blanco sobre azul-cian oscuro). */
+/** Botón principal estilo Zayon: celeste cristal con texto negro abisal (máximo contraste). */
 @Composable
 fun PrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    height: Dp = 52.dp,
+    height: Dp = 50.dp,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -291,23 +313,216 @@ fun PrimaryButton(
             .bounceClick(onClick = onClick)
             .height(height)
             .clip(shape)
-            .background(PrimaryActionBrush),
+            .background(IceButtonBrush),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             if (icon != null) {
-                Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(icon, null, tint = OnIce, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+            Text(text, color = OnIce, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1)
         }
     }
 }
 
 /**
- * Botón Maestro animado estilo Void ADB:
- * Toca para ACTIVAR VORTEX con todas tus opciones, o toca de nuevo para DESACTIVAR y restaurar.
+ * Botón "Mantén presionado para jugar" (exacto al del video de Zayon).
+ * Se llena suavemente de 0% a 100% mientras se mantiene presionado y dispara onComplete().
  */
+@Composable
+fun HoldToLaunchButton(
+    label: String = "Mantén presionado para jugar",
+    subtitle: String = "VÍA VORTEX GAME SPACE",
+    onComplete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var holding by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(holding) {
+        if (holding) {
+            progress = 0f
+            val steps = 36
+            for (i in 1..steps) {
+                if (!holding) break
+                delay(28L)
+                progress = i / steps.toFloat()
+            }
+            if (holding && progress >= 0.99f) {
+                holding = false
+                onComplete()
+            }
+        } else {
+            progress = 0f
+        }
+    }
+
+    val shape = RoundedCornerShape(16.dp)
+    val pct = (progress * 100).toInt()
+    val filled = progress > 0.02f
+
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .clip(shape)
+            .background(SurfaceElevated)
+            .border(1.2.dp, if (filled) IceBright else BorderGlow.copy(alpha = 0.5f), shape)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        holding = true
+                        tryAwaitRelease()
+                        holding = false
+                    }
+                )
+            }
+    ) {
+        // Barra de llenado progresiva
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(progress)
+                .background(IceButtonBrush)
+        )
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = when {
+                        pct >= 100 -> "¡Iniciando!"
+                        pct > 0 -> "Sigue presionando…"
+                        else -> label
+                    },
+                    color = if (progress > 0.45f) OnIce else TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp
+                )
+                Text(
+                    text = subtitle,
+                    color = if (progress > 0.45f) OnIce.copy(alpha = 0.75f) else TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+            if (pct > 0) {
+                Text(
+                    "$pct%",
+                    color = if (progress > 0.85f) OnIce else IceBright,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 18.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Gráfico de línea animada en vivo (estilo Rendimiento de Zayon).
+ * Muestra el historial de CPU (celeste hielo) y RAM (verde esmeralda).
+ */
+@Composable
+fun LiveTelemetryChart(
+    cpuHistory: List<Float>,
+    ramHistory: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(130.dp)
+            .clip(shape)
+            .background(Color(0xFF080D15))
+            .border(1.dp, BorderSubtle, shape)
+            .padding(10.dp)
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            // Líneas horizontales de referencia (25%, 50%, 75%)
+            for (i in 1..3) {
+                val y = h * (i / 4f)
+                drawLine(
+                    color = Color.White.copy(alpha = 0.06f),
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = 1f
+                )
+            }
+            fun drawSeries(values: List<Float>, strokeColor: Color, fillArea: Boolean) {
+                if (values.size < 2) return
+                val path = Path()
+                val stepX = w / (values.size - 1).coerceAtLeast(1)
+                values.forEachIndexed { idx, v ->
+                    val x = idx * stepX
+                    val y = h - (v.coerceIn(0f, 1f) * (h - 8f)) - 4f
+                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                if (fillArea) {
+                    val fillPath = Path().apply {
+                        addPath(path)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(listOf(strokeColor.copy(alpha = 0.24f), Color.Transparent))
+                    )
+                }
+                drawPath(
+                    path = path,
+                    color = strokeColor,
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+            drawSeries(ramHistory, AccentGreen, fillArea = false)
+            drawSeries(cpuHistory, IceBlue, fillArea = true)
+        }
+        Row(
+            Modifier.align(Alignment.TopEnd),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("● CPU", color = IceBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("● RAM", color = AccentGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Barra de espectro de color arcoíris (exacto al slider de Saturación de Zayon). */
+@Composable
+fun RainbowSaturationBar(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(50))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF64748B),
+                        Color(0xFFEF4444),
+                        Color(0xFFF59E0B),
+                        Color(0xFF22C55E),
+                        Color(0xFF06B6D4),
+                        Color(0xFF3B82F6),
+                        Color(0xFFA855F7)
+                    )
+                )
+            )
+    )
+}
+
+/** Botón Maestro animado estilo Void ADB / Zayon. */
 @Composable
 fun VortexMasterButton(
     active: Boolean,
@@ -316,20 +531,20 @@ fun VortexMasterButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val bgColor by animateColorAsState(
-        targetValue = if (active) Color(0xFF0A3628) else Color(0xFF102447),
+        targetValue = if (active) Color(0xFF0B2A22) else Color(0xFF102033),
         animationSpec = tween(350),
         label = "masterBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (active) AccentGreen else AccentCyan,
+        targetValue = if (active) AccentGreen else IceBlue,
         animationSpec = tween(350),
         label = "masterBorder"
     )
     val inf = rememberInfiniteTransition(label = "masterPulse")
     val pulse by inf.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.50f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulseAlpha"
@@ -341,7 +556,7 @@ fun VortexMasterButton(
             .bounceClick(enabled = !busy, onClick = onClick)
             .clip(shape)
             .background(bgColor)
-            .border(1.5.dp, borderColor.copy(alpha = if (active) pulse else 0.85f), shape)
+            .border(1.2.dp, borderColor.copy(alpha = if (active) pulse else 0.65f), shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -350,11 +565,11 @@ fun VortexMasterButton(
             Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(borderColor.copy(alpha = 0.18f))
-                .border(1.dp, borderColor, CircleShape),
+                .background(borderColor.copy(alpha = 0.16f))
+                .border(1.dp, borderColor.copy(alpha = 0.7f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = borderColor, modifier = Modifier.size(24.dp))
+            Icon(icon, null, tint = borderColor, modifier = Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
@@ -365,28 +580,26 @@ fun VortexMasterButton(
                 },
                 color = TextPrimary,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.6.sp
+                fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = if (active) "Toca para desactivar y restaurar el sistema"
-                else "Toca para encender todas las opciones elegidas",
+                text = if (active) "Toca para desactivar y restaurar todo"
+                else "Toca para aplicar todas tus opciones elegidas",
                 color = if (active) AccentGreen else TextSecondary,
                 fontSize = 12.sp
             )
         }
-        PillBadge(if (active) "ON" else "OFF", if (active) AccentGreen else AccentCyan)
+        PillBadge(if (active) "ON" else "OFF", if (active) AccentGreen else IceBlue)
     }
 }
 
-/** Celda de especificación técnica (estilo Void ADB). */
 @Composable
 fun SpecTile(label: String, value: String, modifier: Modifier = Modifier, highlight: Color = TextPrimary) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
             .clip(shape)
-            .background(SurfaceElevated)
+            .background(Color(0xFF0A1019))
             .border(1.dp, BorderSubtle, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -396,7 +609,6 @@ fun SpecTile(label: String, value: String, modifier: Modifier = Modifier, highli
     }
 }
 
-/** Medidor circular limpio y minimalista. */
 @Composable
 fun RingGauge(
     fraction: Float,
@@ -404,7 +616,7 @@ fun RingGauge(
     value: String,
     color: Color,
     modifier: Modifier = Modifier,
-    diameter: Dp = 84.dp
+    diameter: Dp = 82.dp
 ) {
     val anim by animateFloatAsState(
         fraction.coerceIn(0f, 1f),
@@ -414,7 +626,7 @@ fun RingGauge(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
-                val stroke = 7.dp.toPx()
+                val stroke = 6.5.dp.toPx()
                 val inset = stroke
                 val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
                 val topLeft = Offset(inset, inset)
@@ -437,14 +649,13 @@ fun RingGauge(
                     style = Stroke(stroke, cap = StrokeCap.Round)
                 )
             }
-            Text(value, color = TextPrimary, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(value, color = TextPrimary, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
         Spacer(Modifier.height(2.dp))
         Text(label, fontSize = 11.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
     }
 }
 
-/** Botón de acción rápida en cuadrícula. */
 @Composable
 fun ActionTile(
     label: String,
@@ -453,7 +664,7 @@ fun ActionTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         modifier
             .bounceClick(onClick = onClick)
@@ -462,9 +673,9 @@ fun ActionTile(
             .border(1.dp, BorderSubtle, shape)
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
         Text(
             label,
             color = TextPrimary,
@@ -483,7 +694,7 @@ fun SwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     icon: ImageVector? = null,
-    tint: Color = AccentCyan
+    tint: Color = IceBlue
 ) {
     Row(
         Modifier
@@ -496,11 +707,11 @@ fun SwitchRow(
                 Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (checked) tint.copy(alpha = 0.16f) else SurfaceElevated)
-                    .border(1.dp, if (checked) tint.copy(alpha = 0.4f) else BorderSubtle, RoundedCornerShape(10.dp)),
+                    .background(if (checked) tint.copy(alpha = 0.16f) else Color(0xFF0A1019))
+                    .border(1.dp, if (checked) tint.copy(alpha = 0.45f) else BorderSubtle, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = if (checked) tint else TextSecondary, modifier = Modifier.size(19.dp))
+                Icon(icon, null, tint = if (checked) tint else TextSecondary, modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(12.dp))
         }
@@ -513,11 +724,11 @@ fun SwitchRow(
             checked = checked,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = AccentBlue,
-                checkedBorderColor = AccentCyan,
+                checkedThumbColor = OnIce,
+                checkedTrackColor = IceBlue,
+                checkedBorderColor = IceBright,
                 uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SurfaceElevated,
+                uncheckedTrackColor = Color(0xFF0A1019),
                 uncheckedBorderColor = BorderSubtle
             )
         )
@@ -531,7 +742,7 @@ fun SegmentedSelector(options: List<String>, selectedIndex: Int, onSelect: (Int)
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(BgDark)
+            .background(Color(0xFF090E16))
             .border(1.dp, BorderSubtle, shape)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -543,15 +754,15 @@ fun SegmentedSelector(options: List<String>, selectedIndex: Int, onSelect: (Int)
                     .weight(1f)
                     .bounceClick { onSelect(i) }
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (selected) AccentBlue else Color.Transparent)
-                    .padding(vertical = 10.dp),
+                    .background(if (selected) IceBlue else Color.Transparent)
+                    .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 13.sp,
-                    color = if (selected) Color.White else TextSecondary
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    color = if (selected) OnIce else TextSecondary
                 )
             }
         }

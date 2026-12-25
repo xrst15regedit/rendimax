@@ -146,9 +146,11 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
                 )
             }
 
-            Button(onClick = vm::applyResolutionAndFps, modifier = Modifier.fillMaxWidth()) {
-                Text("Aplicar Resolución y FPS")
-            }
+            PrimaryButton(
+                text = "Guardar Resolución y FPS",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = vm::applyResolutionAndFps
+            )
         }
 
         // 3. Saturación de Color y Modo de Color
@@ -174,6 +176,7 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
                 valueRange = 1.0f..2.0f,
                 steps = 9
             )
+            RainbowSaturationBar()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1.0f to "1.0x Normal", 1.3f to "1.3x Vivo", 1.6f to "1.6x Intenso").forEach { (v, lbl) ->
                     OutlinedButton(onClick = { vm.applySaturation(v) }, modifier = Modifier.weight(1f)) {

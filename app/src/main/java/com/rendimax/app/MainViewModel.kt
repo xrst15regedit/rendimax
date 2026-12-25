@@ -56,6 +56,8 @@ data class UiState(
     val shizukuUid: Int = -1,
     val mem: MemSnapshot = MemSnapshot(),
     val cpu: CpuSnapshot = CpuSnapshot(),
+    val cpuHistory: List<Float> = listOf(0.25f, 0.30f, 0.28f),
+    val ramHistory: List<Float> = listOf(0.55f, 0.56f, 0.55f),
     val storage: StorageSnapshot = StorageSnapshot(),
     val battery: BatterySnapshot = BatterySnapshot(),
     val hudRunning: Boolean = false,
@@ -201,6 +203,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 mem = mem,
                 cpu = cpu,
+                cpuHistory = (it.cpuHistory + cpu.usageFraction).takeLast(24),
+                ramHistory = (it.ramHistory + mem.usedFraction).takeLast(24),
                 storage = storage,
                 battery = battery,
                 restorePending = store.hasPending(),
@@ -625,6 +629,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val n = optimizer.killApps(sel)
         _state.update { s -> s.copy(bgApps = s.bgApps.filterNot { it.pkg in sel }) }
         msg("$n apps cerradas")
+    }
+
+    fun killSingleBgApp(pkg: String, label: String) = task("Deteniendo $label…") {
+        optimizer.killApps(listOf(pkg))
+        _state.update { s -> s.copy(bgApps = s.bgApps.filterNot { it.pkg == pkg }) }
+        msg("$label detenida")
+    }
+
+    fun launchGameWithOptions(game: GameApp, withGameSpace: Boolean, enableHud: Boolean) {
+        if (!withGameSpace) {
+            launchGame(game.pkg)
+            return
+        }
+        task("Iniciando ${game.label} vía VORTEX…") {
+            val s = _state.value
+            optimizer.setMaxRefresh()
+            optimizer.setFixedPerformance(true)
+            optimizer.setWifiLowLatency(true)
+            if (s.minecraftGraphics) {
+                optimizer.applyGameGraphicsIntervention(listOf(game.pkg), 0.45f, s.fpsCap)
+            } else {
+                optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
+            }
+            val apps = optimizer.listBackgroundApps(exclude = setOf(game.pkg))
+            optimizer.killApps(apps.map { it.pkg })
+            if (enableHud && !s.hudRunning) {
+                if (!Settings.canDrawOverlays(ctx)) {
+                    optimizer.grantOverlayPermission()
+                    delay(200)
+                }
+                if (Settings.canDrawOverlays(ctx)) {
+                    HudOverlayService.start(ctx)
+                }
+            }
+            _state.update { it.copy(vortexActive = true) }
+            launchGame(game.pkg)
+        }
     }
 
     fun applyBatteryMode(mode: BatteryMode) = task("Aplicando modo ${mode.label}…") {
