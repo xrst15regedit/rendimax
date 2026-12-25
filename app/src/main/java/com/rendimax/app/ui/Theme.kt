@@ -1,8 +1,13 @@
 package com.rendimax.app.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -296,6 +301,81 @@ fun PrimaryButton(
             }
             Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
         }
+    }
+}
+
+/**
+ * Botón Maestro animado estilo Void ADB:
+ * Toca para ACTIVAR VORTEX con todas tus opciones, o toca de nuevo para DESACTIVAR y restaurar.
+ */
+@Composable
+fun VortexMasterButton(
+    active: Boolean,
+    busy: Boolean,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val bgColor by animateColorAsState(
+        targetValue = if (active) Color(0xFF0A3628) else Color(0xFF102447),
+        animationSpec = tween(350),
+        label = "masterBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) AccentGreen else AccentCyan,
+        animationSpec = tween(350),
+        label = "masterBorder"
+    )
+    val inf = rememberInfiniteTransition(label = "masterPulse")
+    val pulse by inf.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulseAlpha"
+    )
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .bounceClick(enabled = !busy, onClick = onClick)
+            .clip(shape)
+            .background(bgColor)
+            .border(1.5.dp, borderColor.copy(alpha = if (active) pulse else 0.85f), shape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(borderColor.copy(alpha = 0.18f))
+                .border(1.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = borderColor, modifier = Modifier.size(24.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = when {
+                    busy -> "APLICANDO CAMBIOS…"
+                    active -> "VORTEX ACTIVO"
+                    else -> "ACTIVAR VORTEX"
+                },
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.6.sp
+            )
+            Text(
+                text = if (active) "Toca para desactivar y restaurar el sistema"
+                else "Toca para encender todas las opciones elegidas",
+                color = if (active) AccentGreen else TextSecondary,
+                fontSize = 12.sp
+            )
+        }
+        PillBadge(if (active) "ON" else "OFF", if (active) AccentGreen else AccentCyan)
     }
 }
 

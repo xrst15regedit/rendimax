@@ -83,13 +83,18 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Slider(
-                value = s.resolutionScale,
+                value = s.resolutionScale.coerceIn(0.40f, 1.00f),
                 onValueChange = { vm.updateResolutionDraft((it * 20).roundToInt() / 20f, s.globalResolution, s.fpsCap) },
-                valueRange = 0.60f..1.00f,
-                steps = 7
+                valueRange = 0.40f..1.00f,
+                steps = 11
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0.70f to "70% Fluido", 0.80f to "80% Equilibrado", 0.90f to "90% HD", 1.0f to "100% Nativa").forEach { (v, lbl) ->
+                listOf(
+                    0.45f to "45% Minecraft",
+                    0.65f to "65% Ultra FPS",
+                    0.80f to "80% Fluido",
+                    1.0f to "100% Nativa"
+                ).forEach { (v, lbl) ->
                     FilterChip(
                         selected = (s.resolutionScale * 100).roundToInt() == (v * 100).roundToInt(),
                         onClick = { vm.updateResolutionDraft(v, s.globalResolution, s.fpsCap) },

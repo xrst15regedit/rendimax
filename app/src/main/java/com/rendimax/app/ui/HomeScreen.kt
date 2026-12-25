@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.BlurOff
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
@@ -192,7 +194,15 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             ShizukuCard(s, vm)
         }
 
-        // Perfil de Potencia (Batería / Balance / Máximo) + Botones principales de alto contraste
+        // Botón Maestro estilo Void ADB (Activar / Desactivar VORTEX con todas tus opciones)
+        VortexMasterButton(
+            active = s.vortexActive,
+            busy = s.busy != null,
+            icon = Icons.Filled.PowerSettingsNew,
+            onClick = vm::toggleVortexMaster
+        )
+
+        // Perfil de Potencia (Batería / Balance / Máximo) + Auto-Configuración
         Panel(title = "Perfil de Potencia") {
             val profiles = QuickPowerProfile.entries
             SegmentedSelector(
@@ -203,12 +213,6 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             Text(s.quickProfile.desc, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
 
             Spacer(Modifier.height(2.dp))
-            PrimaryButton(
-                text = if (s.busy != null) "OPTIMIZANDO SISTEMA…" else "EJECUTAR BOOST EXTREMO",
-                icon = Icons.Filled.Bolt,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = vm::fullBoost
-            )
             OutlinedButton(
                 onClick = vm::autoConfigureForDevice,
                 modifier = Modifier.fillMaxWidth().height(46.dp),
@@ -272,6 +276,14 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 }
             }
 
+            SwitchRow(
+                title = "Gráficos estilo Minecraft (0.45x Ultra FPS)",
+                desc = "Renderizado ligero por Game Overlay (100% sin ban). Cierra y abre el juego.",
+                checked = s.minecraftGraphics,
+                onChange = vm::toggleMinecraftGraphics,
+                icon = Icons.Filled.GridView,
+                tint = AccentGreen
+            )
             SwitchRow(
                 title = "Modo de rendimiento fijo",
                 desc = "Mantiene relojes altos de CPU/GPU para estabilizar FPS",

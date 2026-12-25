@@ -63,6 +63,8 @@ data class UiState(
     val games: List<GameApp> = emptyList(),
     val selectedGames: Set<String> = emptySet(),
     // Rendimiento
+    val vortexActive: Boolean = false,
+    val minecraftGraphics: Boolean = false,
     val quickProfile: QuickPowerProfile = QuickPowerProfile.BALANCE,
     val bypassCharging: Boolean = false,
     val activeGameMode: GameMode = GameMode.PERFORMANCE,
@@ -180,10 +182,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refreshLive() }
     }
 
+    private var smoothedCpu: Float = -1f
+
     private suspend fun refreshLive() = withContext(Dispatchers.IO) {
         val knownGb = _state.value.device?.ramCommercialGb ?: 0
         val mem = DeviceInfoReader.memory(ctx, knownGb)
-        val cpu = DeviceInfoReader.cpu()
+        val rawCpu = DeviceInfoReader.cpu()
+        smoothedCpu = if (smoothedCpu < 0f) {
+            rawCpu.usagePercent.toFloat()
+        } else {
+            // Suavizado exponencial para evitar saltos bruscos de 100% a 0%
+            smoothedCpu * 0.65f + rawCpu.usagePercent * 0.35f
+        }
+        val cpu = rawCpu.copy(usagePercent = smoothedCpu.toInt().coerceIn(5, 100))
         val storage = DeviceInfoReader.storage()
         val battery = readBattery()
         _state.update {
@@ -276,6 +287,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 msg("Activa “Mostrar sobre otras apps” para RendiMax y vuelve a pulsar")
             }
         }
+    }
+
+    // ---------- Interruptor Maestro VORTEX (estilo Void ADB) ----------
+
+    fun toggleVortexMaster() {
+        val s = _state.value
+        if (s.vortexActive) {
+            task("Desactivando VORTEX y restaurando…") {
+                val n = optimizer.restoreAll()
+                _state.update {
+                    it.copy(
+                        vortexActive = false,
+                        report = null,
+                        fixedPerfEnabled = false,
+                        blursDisabled = false,
+                        netRestrictEnabled = false,
+                        bypassCharging = false,
+                        antiLagEnabled = false,
+                        minecraftGraphics = false
+                    )
+                }
+                msg("VORTEX desactivado · $n ajustes restaurados")
+            }
+        } else {
+            task("Activando VORTEX con tus opciones…") {
+                val games = s.games.filter { it.pkg in s.selectedGames }
+                val report = optimizer.applyVortexMaster(
+                    games = games,
+                    gameMode = s.activeGameMode,
+                    fixedPerf = s.fixedPerfEnabled,
+                    disableBlurs = s.blursDisabled,
+                    restrictNet = s.netRestrictEnabled,
+                    bypassCharging = s.bypassCharging,
+                    antiLag = s.antiLagEnabled,
+                    minecraftGraphics = s.minecraftGraphics,
+                    animScale = s.animPreset.scale,
+                    dns = s.dnsPreset,
+                    onStep = { setBusy(it) }
+                )
+                val okSteps = report.steps.count { it.ok }
+                _state.update { it.copy(vortexActive = true, report = report, bgLoaded = false) }
+                msg("VORTEX ACTIVO · $okSteps/${report.steps.size} aplicadas · +${report.freedMb} MB RAM")
+            }
+        }
+    }
+
+    fun toggleMinecraftGraphics(enable: Boolean) = task(
+        if (enable) "Activando Gráficos Minecraft (0.45x)…" else "Restaurando resolución nativa del juego…"
+    ) {
+        val pkgs = targetGamePkgs()
+        if (pkgs.isEmpty()) {
+            _state.update { it.copy(minecraftGraphics = enable, resolutionScale = if (enable) 0.45f else 1.0f) }
+            msg("Marca Free Fire en la pestaña Juegos para aplicar Gráficos Minecraft")
+            return@task
+        }
+        val scale = if (enable) 0.45f else 1.0f
+        val n = optimizer.applyGameGraphicsIntervention(pkgs, scale, _state.value.fpsCap)
+        _state.update { it.copy(minecraftGraphics = enable && n > 0, resolutionScale = scale) }
+        msg(
+            if (enable) "Modo Minecraft (45% res) aplicado a $n/${pkgs.size} juegos. Cierra y abre el juego."
+            else "Resolución nativa 100% restaurada en $n juegos"
+        )
     }
 
     // ---------- Rendimiento ----------
@@ -565,6 +638,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("sens_active", false).apply()
         _state.update {
             it.copy(
+                vortexActive = false,
+                minecraftGraphics = false,
                 report = null,
                 fixedPerfEnabled = false,
                 msaa4xEnabled = false,

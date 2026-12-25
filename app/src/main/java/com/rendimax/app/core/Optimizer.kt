@@ -135,9 +135,9 @@ class Optimizer(
     // ---------- Gráficos: Resolución del juego, FPS, Saturación, Modo Color, 4x MSAA, Driver ----------
 
     /**
-     * Configura la resolución interna de renderizado (`downscaleFactor` de 0.60 a 1.0)
+     * Configura la resolución interna de renderizado (`downscaleFactor` de 0.35 a 1.0)
      * y el límite de FPS en los juegos seleccionados usando Android 14+ Game Overlay Interventions.
-     * Solo afecta al juego al abrirlo, sin deformar el resto del celular.
+     * Valores 0.40 - 0.50 activan el "Modo Gráficos Minecraft" (texturas pixeladas / ultra FPS).
      */
     suspend fun applyGameGraphicsIntervention(
         pkgs: List<String>,
@@ -146,7 +146,7 @@ class Optimizer(
     ): Int {
         val safePkgs = pkgs.filter { pkgRegex.matches(it) }
         if (safePkgs.isEmpty()) return 0
-        val clampedScale = resolutionScale.coerceIn(0.55f, 1.0f)
+        val clampedScale = resolutionScale.coerceIn(0.35f, 1.0f)
         val downscaleToken = if (clampedScale >= 0.99f) "disable"
         else String.format(Locale.US, "%.2f", clampedScale)
 
@@ -156,20 +156,20 @@ class Optimizer(
             if (fpsCap > 0) add("fps=$fpsCap")
         }.joinToString(",")
 
-        val batteryTokens = "mode=3,downscaleFactor=0.75,fps=60"
+        val batteryTokens = "mode=3,downscaleFactor=0.70,fps=60"
         val overlaySpec = "$perfTokens:$batteryTokens"
 
         var applied = 0
         for (pkg in safePkgs) {
+            // 1. Configurar game_overlay (mecanismo oficial de Android 14/15 Game Interventions)
             val r1 = sh("device_config put game_overlay $pkg $overlaySpec")
-            // En algunos dispositivos Android 14+ también existe `cmd game downscale`
-            if (clampedScale < 0.99f) {
-                sh("cmd game downscale ${String.format(Locale.US, "%.2f", clampedScale)} $pkg")
-            } else {
-                sh("cmd game downscale disable $pkg")
-            }
-            setGameMode(pkg, GameMode.PERFORMANCE)
-            if (r1.ok) {
+            // 2. Aplicar cmd game set con sintaxis exacta Android 14/15
+            val fpsFlag = if (fpsCap > 0) " --fps $fpsCap" else ""
+            val downFlag = if (clampedScale < 0.99f) " --downscale $downscaleToken" else ""
+            val r2 = sh("cmd game set --mode performance$downFlag$fpsFlag --user 0 $pkg")
+            // 3. Activar modo performance con orden correcto (--user 0 ANTES del modo)
+            val r3 = setGameMode(pkg, GameMode.PERFORMANCE)
+            if (r1.ok || r2.ok || r3) {
                 store.addToSet(RestoreStore.SET_GAME_OVERLAYS, pkg)
                 applied++
             }
@@ -284,9 +284,10 @@ class Optimizer(
 
     suspend fun setGameMode(pkg: String, mode: GameMode): Boolean {
         if (!pkgRegex.matches(pkg)) return false
-        var r = sh("cmd game mode ${mode.cmd} --user 0 $pkg")
+        // Sintaxis oficial AOSP Android 14/15: `cmd game mode [--user USER_ID] <MODE> <PACKAGE>`
+        var r = sh("cmd game mode --user 0 ${mode.cmd} $pkg")
         if (!r.ok) {
-            r = sh("cmd game set --mode ${mode.cmd} --user 0 $pkg")
+            r = sh("cmd game mode ${mode.cmd} $pkg")
         }
         if (r.ok && mode != GameMode.STANDARD) store.addToSet(RestoreStore.SET_GAME_MODES, pkg)
         return r.ok
@@ -573,9 +574,12 @@ class Optimizer(
 
     suspend fun killApps(pkgs: List<String>): Int {
         val safe = pkgs.filter { pkgRegex.matches(it) }
-        if (safe.isEmpty()) return 0
-        sh(safe.joinToString("; ") { "am force-stop $it" })
+        if (safe.isNotEmpty()) {
+            // Fuerza el cierre y además solicita trim de memoria real al sistema
+            sh(safe.joinToString("; ") { "am force-stop $it" })
+        }
         sh("am kill-all")
+        sh("pm trim-caches 9999G")
         return safe.size
     }
 
@@ -666,6 +670,69 @@ class Optimizer(
             trimCaches()
         }
         return steps
+    }
+
+    /**
+     * Botón Maestro estilo Void ADB: aplica TODAS las opciones activadas por el usuario
+     * en una sola ejecución ordenada y reporta qué se aplicó con éxito.
+     */
+    suspend fun applyVortexMaster(
+        games: List<GameApp>,
+        gameMode: GameMode,
+        fixedPerf: Boolean,
+        disableBlurs: Boolean,
+        restrictNet: Boolean,
+        bypassCharging: Boolean,
+        antiLag: Boolean,
+        minecraftGraphics: Boolean,
+        animScale: String,
+        dns: DnsPreset,
+        onStep: (String) -> Unit
+    ): BoostReport {
+        val before = DeviceInfoReader.memory(ctx).availMb
+        val steps = mutableListOf<StepResult>()
+        val rate = DeviceInfoReader.maxRefreshRate(ctx)
+        val pkgs = games.map { it.pkg }
+        var killed = 0
+
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            onStep(name)
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+
+        step("Fijar pantalla a ${rate.toInt()} Hz") { setMaxRefresh() }
+        step("Animaciones del sistema (${animScale}x)") { setAnimations(animScale) }
+        if (fixedPerf) step("Modo de rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+        if (disableBlurs) step("Desactivar blurs de ventana (libera GPU)") { setDisableWindowBlurs(true) }
+        if (restrictNet) step("Bloquear red en 2º plano (Anti-Ping)") { setRestrictBackgroundData(true) }
+        if (bypassCharging) step("Carga Directa sin calentar (Bypass)") { setBypassCharging(true) }
+        if (antiLag) {
+            step("Wi-Fi Baja Latencia y congelador caché") {
+                setWifiLowLatency(true) || setAggressiveRamPolicy(true)
+            }
+        }
+        if (dns != DnsPreset.AUTO) step("DNS Privado (${dns.label})") { setPrivateDns(dns) }
+        if (pkgs.isNotEmpty()) {
+            if (minecraftGraphics) {
+                step("Modo Gráficos Minecraft (0.45x Ultra FPS)") {
+                    applyGameGraphicsIntervention(pkgs, 0.45f, 0) > 0
+                }
+            } else {
+                step("Modo de juego ${gameMode.label} (${pkgs.size} juegos)") {
+                    setGamesMode(pkgs, gameMode) > 0
+                }
+            }
+        }
+        step("Cerrar apps ocultas y limpiar RAM/caché") {
+            val apps = listBackgroundApps(exclude = pkgs.toSet())
+            killed = killApps(apps.map { it.pkg })
+            true
+        }
+        onStep("Midiendo memoria liberada…")
+        delay(900)
+        val after = DeviceInfoReader.memory(ctx).availMb
+        return BoostReport(before, after, killed, steps, rate)
     }
 
     // ---------- Boost completo (1 toque) ----------
@@ -768,8 +835,8 @@ class Optimizer(
         store.clearSet(RestoreStore.SET_GAME_OVERLAYS)
 
         for (pkg in store.getSet(RestoreStore.SET_GAME_MODES)) {
-            val ok = sh("cmd game mode standard --user 0 $pkg").ok ||
-                sh("cmd game set --mode standard --user 0 $pkg").ok
+            val ok = sh("cmd game mode --user 0 standard $pkg").ok ||
+                sh("cmd game mode standard $pkg").ok
             if (ok) n++
         }
         store.clearSet(RestoreStore.SET_GAME_MODES)

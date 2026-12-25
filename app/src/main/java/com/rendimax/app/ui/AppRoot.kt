@@ -1,5 +1,7 @@
 package com.rendimax.app.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -93,12 +95,14 @@ fun AppRoot(vm: MainViewModel) {
                 .padding(pad)
                 .statusBarsPadding()
         ) {
-            when (tab) {
-                Tab.Home -> HomeScreen(s, vm) { tab = it }
-                Tab.Graphics -> GraphicsScreen(s, vm)
-                Tab.Games -> GamesScreen(s, vm)
-                Tab.System -> SystemResourcesScreen(s, vm)
-                Tab.Settings -> SettingsScreen(s, vm)
+            Crossfade(targetState = tab, animationSpec = tween(220), label = "tabAnim") { current ->
+                when (current) {
+                    Tab.Home -> HomeScreen(s, vm) { tab = it }
+                    Tab.Graphics -> GraphicsScreen(s, vm)
+                    Tab.Games -> GamesScreen(s, vm)
+                    Tab.System -> SystemResourcesScreen(s, vm)
+                    Tab.Settings -> SettingsScreen(s, vm)
+                }
             }
         }
     }
