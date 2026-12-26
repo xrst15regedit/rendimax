@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -448,13 +449,23 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         Icon(Icons.Filled.SportsEsports, null, tint = IceBright, modifier = Modifier.size(28.dp))
                     }
                 }
-                PrimaryButton(
-                    text = "Jugar",
-                    icon = Icons.Filled.PlayArrow,
-                    height = 44.dp,
-                    modifier = Modifier.width(136.dp),
-                    onClick = { launchTarget = featured }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { goTo(Tab.Graphics) },
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, IceBlue.copy(alpha = 0.55f))
+                    ) {
+                        Text("Textura Ligera", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    PrimaryButton(
+                        text = featured.label,
+                        icon = Icons.Filled.PlayArrow,
+                        height = 44.dp,
+                        modifier = Modifier.weight(1f),
+                        onClick = { launchTarget = featured }
+                    )
+                }
             }
 
             if (s.games.size > 1) {

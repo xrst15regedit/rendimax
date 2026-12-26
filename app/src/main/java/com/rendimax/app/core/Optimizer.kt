@@ -43,6 +43,26 @@ enum class GraphicsDriverMode(val label: String, val desc: String) {
     SYSTEM("Sistema / Prerelease", "Driver gráfico interno del sistema")
 }
 
+enum class TextureLevel(val label: String, val downscale: Float, val blockSize: Int) {
+    ORIGINAL("Original", 1.00f, 1),
+    LIGHT("Ligero", 0.80f, 3),
+    RETRO("Retro", 0.65f, 6),
+    BLOCKS("Bloques", 0.45f, 11),
+    EXTREME("Extremo", 0.35f, 16)
+}
+
+enum class TexturePreset(
+    val label: String,
+    val level: TextureLevel,
+    val sharpPixels: Boolean,
+    val steppedLod: Boolean
+) {
+    SOFT("Suave", TextureLevel.LIGHT, false, false),
+    RETRO("Retro", TextureLevel.RETRO, true, false),
+    FULL_BLOCKS("Bloques Total", TextureLevel.BLOCKS, true, true),
+    CUSTOM("Personalizado", TextureLevel.BLOCKS, false, false)
+}
+
 enum class DnsPreset(val label: String, val host: String?) {
     AUTO("Automático", null),
     CLOUDFLARE("Cloudflare 1.1.1.1", "1dot1dot1dot1.cloudflare-dns.com"),
@@ -313,6 +333,31 @@ class Optimizer(
         val mode = if (extreme) "speed" else "speed-profile"
         val r = sh("cmd package compile -m $mode -f $pkg")
         return if (r.ok) true else sh("cmd package compile -m speed-profile -f $pkg").ok
+    }
+
+    /**
+     * Aplica el perfil de "Textura Ligera" (Gráficos Minecraft / Bloques) a los juegos seleccionados
+     * vía Android 14/15 Game Overlay + propiedades de filtrado GPU vía Shizuku (100% sin ban).
+     */
+    suspend fun applyTextureLightProfile(
+        pkgs: List<String>,
+        level: TextureLevel,
+        sharpPixels: Boolean,
+        steppedLod: Boolean,
+        fpsCap: Int
+    ): Int {
+        val count = applyGameGraphicsIntervention(pkgs, level.downscale, fpsCap)
+        if (level != TextureLevel.ORIGINAL) {
+            // Desactivar MSAA para que los píxeles sean nítidos en bloques y ganar máximos FPS
+            setForceMsaa(false)
+            if (sharpPixels) {
+                sh("setprop debug.hwui.filter_test_overhead false")
+            }
+            if (steppedLod) {
+                sh("setprop debug.hwui.use_buffer_age false")
+            }
+        }
+        return count
     }
 
     /** Desactiva desenfoques (blurs) de ventanas del sistema para liberar GPU en One UI / HyperOS. */

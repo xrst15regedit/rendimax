@@ -28,6 +28,8 @@ import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.core.SensitivityResult
 import com.rendimax.app.core.StorageSnapshot
+import com.rendimax.app.core.TextureLevel
+import com.rendimax.app.core.TexturePreset
 import com.rendimax.app.core.TouchDiagnosticItem
 import com.rendimax.app.overlay.GameWatcherService
 import com.rendimax.app.overlay.HudOverlayService
@@ -90,6 +92,12 @@ data class UiState(
     val colorMode: ColorModeOption = ColorModeOption.VIVID,
     val msaa4xEnabled: Boolean = false,
     val driverMode: GraphicsDriverMode = GraphicsDriverMode.DEFAULT,
+    // Textura Ligera (Gráficos Minecraft)
+    val texturePreset: TexturePreset = TexturePreset.FULL_BLOCKS,
+    val textureLevel: TextureLevel = TextureLevel.BLOCKS,
+    val sharpPixels: Boolean = true,
+    val steppedLod: Boolean = false,
+    val textureEnabled: Boolean = false,
     // Sensibilidad X / Y
     val sensX: Int = 125,
     val sensY: Int = 135,
@@ -504,6 +512,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateResolutionDraft(scale: Float, globalMode: Boolean, fps: Int) {
         _state.update { it.copy(resolutionScale = scale, globalResolution = globalMode, fpsCap = fps) }
+    }
+
+    fun updateTextureDraft(
+        preset: TexturePreset = _state.value.texturePreset,
+        level: TextureLevel = _state.value.textureLevel,
+        sharp: Boolean = _state.value.sharpPixels,
+        stepped: Boolean = _state.value.steppedLod,
+        enabled: Boolean = _state.value.textureEnabled
+    ) {
+        _state.update {
+            it.copy(
+                texturePreset = preset,
+                textureLevel = level,
+                sharpPixels = sharp,
+                steppedLod = stepped,
+                textureEnabled = enabled
+            )
+        }
+    }
+
+    fun saveTextureLightProfile() = task("Guardando Textura Ligera…") {
+        val s = _state.value
+        val pkgs = targetGamePkgs()
+        val level = if (s.textureEnabled) s.textureLevel else TextureLevel.ORIGINAL
+        val n = optimizer.applyTextureLightProfile(pkgs, level, s.sharpPixels, s.steppedLod, s.fpsCap)
+        _state.update {
+            it.copy(
+                minecraftGraphics = s.textureEnabled && level != TextureLevel.ORIGINAL,
+                resolutionScale = level.downscale
+            )
+        }
+        msg(
+            if (pkgs.isEmpty()) "Marca Free Fire en Juegos para aplicar"
+            else if (level == TextureLevel.ORIGINAL) "Textura original restaurada en $n juegos"
+            else "Textura ${level.label} (${(level.downscale * 100).toInt()}%) guardada en $n juegos. Reinicia el juego."
+        )
+    }
+
+    fun resetTextureLightProfile() = task("Restableciendo textura original…") {
+        val pkgs = targetGamePkgs()
+        optimizer.applyTextureLightProfile(pkgs, TextureLevel.ORIGINAL, false, false, 0)
+        _state.update {
+            it.copy(
+                textureEnabled = false,
+                textureLevel = TextureLevel.ORIGINAL,
+                texturePreset = TexturePreset.SOFT,
+                sharpPixels = false,
+                steppedLod = false,
+                minecraftGraphics = false,
+                resolutionScale = 1.0f
+            )
+        }
     }
 
     fun applyResolutionAndFps() = task("Aplicando resolución y límite de FPS…") {
