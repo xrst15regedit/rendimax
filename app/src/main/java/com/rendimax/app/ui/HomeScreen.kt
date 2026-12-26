@@ -172,14 +172,22 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             }
         }
 
-        // 3. Tarjeta Hub "Entrar a Game Space" + Botón Maestro VORTEX (exacto al video 1 de Zayon)
+        // 3. Tarjeta Hub "Entrar a Game Space" con borde degradado multicolor dinámico + Botón Maestro VORTEX
         val hubShape = RoundedCornerShape(22.dp)
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(hubShape)
-                .background(Brush.linearGradient(listOf(Color(0xFF15273B), Color(0xFF0E1622))))
-                .border(1.dp, BorderGlow.copy(alpha = 0.5f), hubShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF122742), Color(0xFF141830), Color(0xFF0E1522))
+                    )
+                )
+                .border(
+                    1.2.dp,
+                    Brush.linearGradient(listOf(Color(0xFF00F0FF), Color(0xFF818CF8), Color(0xFFEC4899))),
+                    hubShape
+                )
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -289,7 +297,10 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                                 .fillMaxWidth()
                                 .fillMaxHeight(s.mem.usedFraction.coerceIn(0.08f, 1f))
                                 .clip(RoundedCornerShape(50))
-                                .background(if (s.mem.usedPercent > 85) AccentRed else IceBlue)
+                                .background(
+                                    if (s.mem.usedPercent > 85) Brush.verticalGradient(listOf(AccentRed, AccentAmber))
+                                    else Brush.verticalGradient(listOf(Color(0xFF00F5D4), Color(0xFF38BDF8)))
+                                )
                         )
                     }
                 }
@@ -352,7 +363,7 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         LinearProgressIndicator(
                             progress = { s.storage.usedFraction },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                            color = AccentGreen,
+                            color = Color(0xFFA78BFA),
                             trackColor = Color(0xFF172233)
                         )
                     }
@@ -402,10 +413,14 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     .clip(featShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF13293F), Color(0xFF0C1522), Color(0xFF0A1019))
+                            listOf(Color(0xFF162C46), Color(0xFF191636), Color(0xFF0B111C))
                         )
                     )
-                    .border(1.dp, BorderGlow.copy(alpha = 0.5f), featShape)
+                    .border(
+                        1.2.dp,
+                        Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFFA855F7))),
+                        featShape
+                    )
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

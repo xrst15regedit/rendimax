@@ -377,21 +377,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleMinecraftGraphics(enable: Boolean) = task(
-        if (enable) "Activando Gráficos Minecraft (0.45x)…" else "Restaurando resolución nativa del juego…"
+        if (enable) "Activando Gráficos Minecraft…" else "Restaurando resolución…"
     ) {
         val pkgs = targetGamePkgs()
         if (pkgs.isEmpty()) {
             _state.update { it.copy(minecraftGraphics = enable, resolutionScale = if (enable) 0.45f else 1.0f) }
-            msg("Marca Free Fire en la pestaña Juegos para aplicar Gráficos Minecraft")
             return@task
         }
         val scale = if (enable) 0.45f else 1.0f
         val n = optimizer.applyGameGraphicsIntervention(pkgs, scale, _state.value.fpsCap)
         _state.update { it.copy(minecraftGraphics = enable && n > 0, resolutionScale = scale) }
-        msg(
-            if (enable) "Modo Minecraft (45% res) aplicado a $n/${pkgs.size} juegos. Cierra y abre el juego."
-            else "Resolución nativa 100% restaurada en $n juegos"
-        )
     }
 
     // ---------- Rendimiento ----------
@@ -412,9 +407,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         msg("Listo: ${report.freedMb} MB liberados, ${report.killedApps} apps cerradas")
     }
 
-    fun selectQuickProfile(profile: QuickPowerProfile) = task("Activando perfil ${profile.label}…") {
+    fun selectQuickProfile(profile: QuickPowerProfile) = task("Aplicando perfil ${profile.label}…") {
         val games = _state.value.games.filter { it.pkg in _state.value.selectedGames }
-        val steps = optimizer.applyQuickPowerProfile(profile, games)
+        optimizer.applyQuickPowerProfile(profile, games)
         _state.update {
             it.copy(
                 quickProfile = profile,
@@ -426,7 +421,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 fixedPerfEnabled = profile == QuickPowerProfile.MAX && store.getFlag(RestoreStore.FLAG_FIXED_PERF)
             )
         }
-        msg("Perfil ${profile.label}: ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
     }
 
     fun autoConfigureForDevice() = task("Auto-configurando para tu gama…") {
@@ -445,49 +439,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleBypassCharging(enable: Boolean) = task(
-        if (enable) "Activando Carga Directa sin calentar…" else "Desactivando Carga Directa…"
+        if (enable) "Activando Carga Directa…" else "Desactivando Carga Directa…"
     ) {
         val ok = optimizer.setBypassCharging(enable)
         _state.update { it.copy(bypassCharging = enable && ok) }
-        msg(
-            if (ok) {
-                if (enable) "Carga Directa ACTIVADA (requiere cargador rápido PD)"
-                else "Carga Directa desactivada"
-            } else {
-                "Tu modelo o cargador no soporta Bypass Charging por sistema"
-            }
-        )
     }
 
     fun selectGameMode(mode: GameMode) = task("Aplicando modo ${mode.label}…") {
         val pkgs = targetGamePkgs()
-        val applied = optimizer.setGamesMode(pkgs, mode)
+        optimizer.setGamesMode(pkgs, mode)
         _state.update { it.copy(activeGameMode = mode) }
-        if (pkgs.isEmpty()) {
-            msg("Modo ${mode.label} seleccionado (instala o marca un juego en la pestaña Juegos)")
-        } else {
-            msg("Modo ${mode.label} aplicado a $applied/${pkgs.size} juegos")
-        }
     }
 
     fun toggleFixedPerformance(enable: Boolean) = task(
-        if (enable) "Activando modo de rendimiento fijo…" else "Desactivando rendimiento fijo…"
+        if (enable) "Activando rendimiento fijo…" else "Desactivando rendimiento fijo…"
     ) {
         val ok = optimizer.setFixedPerformance(enable)
         _state.update { it.copy(fixedPerfEnabled = enable && ok) }
-        msg(
-            if (ok) {
-                if (enable) "Modo de rendimiento fijo ACTIVADO" else "Modo de rendimiento fijo desactivado"
-            } else {
-                "Tu fabricante no permite forzar rendimiento fijo por ADB"
-            }
-        )
     }
 
-    fun selectAnimations(preset: AnimationPreset) = task("Ajustando animaciones a ${preset.label}…") {
+    fun selectAnimations(preset: AnimationPreset) = task("Ajustando animaciones…") {
         val ok = optimizer.setAnimations(preset.scale)
         if (ok) _state.update { it.copy(animPreset = preset) }
-        msg(if (ok) "Animaciones del sistema: ${preset.label}" else "No se pudo cambiar las animaciones")
     }
 
     fun toggleAntiLag(enable: Boolean) = task(
@@ -496,37 +469,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val steps = optimizer.applyAntiLagTweaks(enable)
         val okCount = steps.count { it.ok }
         _state.update { it.copy(antiLagEnabled = enable && okCount > 0) }
-        msg("Anti-Tirones: $okCount/${steps.size} optimizaciones aplicadas")
     }
 
     fun toggleDisableBlurs(disable: Boolean) = task(
-        if (disable) "Desactivando blurs de ventanas…" else "Restaurando blurs…"
+        if (disable) "Desactivando blurs…" else "Restaurando blurs…"
     ) {
         val ok = optimizer.setDisableWindowBlurs(disable)
         _state.update { it.copy(blursDisabled = disable && ok) }
-        msg(if (ok) "Blurs de ventanas ${if (disable) "desactivados (más GPU)" else "restaurados"}" else "No disponible en este equipo")
     }
 
     fun toggleNetRestrict(restrict: Boolean) = task(
-        if (restrict) "Bloqueando red en segundo plano…" else "Restaurando red normal…"
+        if (restrict) "Bloqueando red en 2º plano…" else "Restaurando red…"
     ) {
         val ok = optimizer.setRestrictBackgroundData(restrict)
         _state.update { it.copy(netRestrictEnabled = restrict && ok) }
-        msg(if (ok) "Red en segundo plano ${if (restrict) "bloqueada (anti-ping 999+)" else "restaurada"}" else "No se pudo cambiar política de red")
     }
 
-    fun selectDns(preset: DnsPreset) = task("Configurando DNS ${preset.label}…") {
+    fun selectDns(preset: DnsPreset) = task("Configurando DNS…") {
         val ok = optimizer.setPrivateDns(preset)
         if (ok) _state.update { it.copy(dnsPreset = preset) }
-        msg(if (ok) "DNS Privado: ${preset.label}" else "No se pudo cambiar DNS")
     }
 
     // ---------- Gráficos ----------
 
-    fun applyRefreshRate(hz: Float) = task("Fijando pantalla a ${hz.toInt()} Hz…") {
+    fun applyRefreshRate(hz: Float) = task("Fijando ${hz.toInt()} Hz…") {
         val ok = optimizer.setRefreshRate(hz, hz)
         if (ok) _state.update { it.copy(selectedHz = hz) }
-        msg(if (ok) "Tasa de refresco fijada en ${hz.toInt()} Hz" else "Tu sistema rechazó el cambio de Hz")
     }
 
     fun maxFps() {
@@ -577,26 +545,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun applyColorMode(mode: ColorModeOption) = task("Cambiando modo de color a ${mode.label}…") {
+    fun applyColorMode(mode: ColorModeOption) = task("Cambiando modo de color…") {
         val isSamsung = _state.value.device?.brand?.equals("Samsung", true) == true
         val ok = optimizer.setColorMode(mode, isSamsung)
         if (ok) _state.update { it.copy(colorMode = mode) }
-        msg(if (ok) "Modo de color: ${mode.label}" else "Modo de color no compatible en este dispositivo")
     }
 
     fun toggleMsaa4x(enable: Boolean) = task(
-        if (enable) "Activando Antialiasing 4x MSAA…" else "Desactivando 4x MSAA…"
+        if (enable) "Activando 4x MSAA…" else "Desactivando 4x MSAA…"
     ) {
         val ok = optimizer.setForceMsaa(enable)
         _state.update { it.copy(msaa4xEnabled = enable && ok) }
-        msg(if (ok) "Antialiasing 4x MSAA ${if (enable) "activado" else "desactivado"}" else "No disponible en este equipo")
     }
 
-    fun applyGraphicsDriver(mode: GraphicsDriverMode) = task("Configurando ${mode.label}…") {
+    fun applyGraphicsDriver(mode: GraphicsDriverMode) = task("Configurando driver…") {
         val pkgs = targetGamePkgs()
         val ok = optimizer.setGraphicsDriver(pkgs, mode)
         if (ok) _state.update { it.copy(driverMode = mode) }
-        msg(if (ok) "Controlador gráfico: ${mode.label}" else "Controlador no soportado por el sistema")
     }
 
     // ---------- Calibrador de Sensibilidad X / Y ----------
