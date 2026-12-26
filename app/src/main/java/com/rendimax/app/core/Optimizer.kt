@@ -61,6 +61,12 @@ data class BgApp(val pkg: String, val label: String, val selected: Boolean = tru
 
 data class StepResult(val name: String, val ok: Boolean)
 
+data class TouchDiagnosticItem(
+    val title: String,
+    val detail: String,
+    val healthy: Boolean
+)
+
 data class BoostReport(
     val ramBeforeMb: Long,
     val ramAfterMb: Long,
@@ -581,6 +587,71 @@ class Optimizer(
         sh("am kill-all")
         sh("pm trim-caches 9999G")
         return safe.size
+    }
+
+    /** Optimiza la velocidad de lectura/escritura de la memoria interna (UFS/eMMC) con fstrim. */
+    suspend fun runFstrim(): Boolean = sh("sm fstrim").ok
+
+    /** Activa o desactiva el modo No Molestar (evita notificaciones flotantes en PVP). */
+    suspend fun setDoNotDisturb(enable: Boolean): Boolean {
+        val mode = if (enable) "priority" else "off"
+        return sh("cmd notification set_dnd $mode").ok
+    }
+
+    /** Lee el paquete de la app actualmente visible en primer plano vía Shizuku. */
+    suspend fun getForegroundPackage(): String? {
+        val r = shell.exec("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 1")
+        if (!r.ok) return null
+        return Regex("\\s([a-zA-Z0-9_.]+)/[a-zA-Z0-9_.$]+").find(r.out)?.groupValues?.get(1)
+    }
+
+    /** Diagnóstico real de ajustes táctiles del sistema (Fix Touch estilo Zayon). */
+    suspend fun diagnoseTouch(): List<TouchDiagnosticItem> {
+        val showTouches = getSetting("system", "show_touches") == "1"
+        val pointerLoc = getSetting("system", "pointer_location") == "1"
+        val longPress = getSetting("secure", "long_press_timeout")?.toIntOrNull() ?: 400
+        val highPanel = getSetting("system", "touch_sensitivity_mode") == "1"
+        val touchBlock = getSetting("secure", "touch_blocking_period")?.toFloatOrNull() ?: 0f
+
+        return listOf(
+            TouchDiagnosticItem(
+                "Mostrar toques en pantalla",
+                if (showTouches) "Activado (añade carga visual al tocar)" else "Desactivado (óptimo)",
+                healthy = !showTouches
+            ),
+            TouchDiagnosticItem(
+                "Ubicación de puntero",
+                if (pointerLoc) "Activado (causa lag en pantalla)" else "Desactivado (óptimo)",
+                healthy = !pointerLoc
+            ),
+            TouchDiagnosticItem(
+                "Retraso de pulsación larga",
+                if (longPress > 300) "${longPress} ms (lento para disparar/alzar mira)" else "${longPress} ms (respuesta rápida)",
+                healthy = longPress <= 300
+            ),
+            TouchDiagnosticItem(
+                "Sensibilidad de panel OEM",
+                if (highPanel) "Alta sensibilidad activa" else "Estándar (se puede potenciar)",
+                healthy = highPanel
+            ),
+            TouchDiagnosticItem(
+                "Periodo de bloqueo táctil",
+                if (touchBlock > 0.01f) "${touchBlock}s (puede ignorar toques rápidos)" else "0.0s (sin bloqueos)",
+                healthy = touchBlock <= 0.01f
+            )
+        )
+    }
+
+    /** Corrige automáticamente todos los problemas detectados en Fix Touch. */
+    suspend fun fixTouchIssues(): Int {
+        var fixed = 0
+        if (putSetting("system", "show_touches", "0")) fixed++
+        if (putSetting("system", "pointer_location", "0")) fixed++
+        if (putSetting("secure", "long_press_timeout", "200")) fixed++
+        if (putSetting("secure", "multi_press_timeout", "180")) fixed++
+        if (putSetting("system", "touch_sensitivity_mode", "1")) fixed++
+        if (putSetting("secure", "touch_blocking_period", "0.0")) fixed++
+        return fixed
     }
 
     suspend fun trimCaches(): Boolean = sh("pm trim-caches 9999G").ok

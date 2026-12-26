@@ -28,6 +28,8 @@ import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.core.SensitivityResult
 import com.rendimax.app.core.StorageSnapshot
+import com.rendimax.app.core.TouchDiagnosticItem
+import com.rendimax.app.overlay.GameWatcherService
 import com.rendimax.app.overlay.HudOverlayService
 import com.rendimax.app.shizuku.ShizukuManager
 import com.rendimax.app.shizuku.ShizukuStatus
@@ -61,6 +63,8 @@ data class UiState(
     val storage: StorageSnapshot = StorageSnapshot(),
     val battery: BatterySnapshot = BatterySnapshot(),
     val hudRunning: Boolean = false,
+    val autoBoostRunning: Boolean = false,
+    val touchDiagnostics: List<TouchDiagnosticItem> = emptyList(),
     // Juegos
     val games: List<GameApp> = emptyList(),
     val selectedGames: Set<String> = emptySet(),
@@ -172,6 +176,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            GameWatcherService.isRunning.collect { running ->
+                _state.update { it.copy(autoBoostRunning = running) }
+            }
+        }
+        viewModelScope.launch {
             while (true) {
                 refreshLive()
                 delay(2000)
@@ -267,6 +276,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Shizuku y Monitor Flotante (HUD) ----------
 
     fun requestShizukuPermission() = shizuku.requestPermission()
+
+    fun toggleAutoBoost() {
+        if (_state.value.autoBoostRunning) {
+            GameWatcherService.stop(ctx)
+            msg("Auto-Boost al abrir juego desactivado")
+        } else {
+            if (!requireShizuku()) return
+            GameWatcherService.start(ctx)
+            msg("Auto-Boost activo: optimizará al abrir tu juego y restaurará al salir")
+        }
+    }
+
+    fun runStorageFstrim() = task("Optimizando almacenamiento interno (fstrim)…") {
+        val ok = optimizer.runFstrim()
+        msg(if (ok) "Almacenamiento optimizado (fstrim completado)" else "fstrim no disponible en este equipo")
+    }
+
+    fun scanTouchDiagnostics() = task("Analizando configuración táctil…") {
+        val list = optimizer.diagnoseTouch()
+        _state.update { it.copy(touchDiagnostics = list) }
+        val issues = list.count { !it.healthy }
+        msg(if (issues == 0) "Pantalla táctil al 100% sin problemas" else "$issues puntos mejorables encontrados")
+    }
+
+    fun fixTouchNow() = task("Corrigiendo ajustes táctiles…") {
+        val fixed = optimizer.fixTouchIssues()
+        val list = optimizer.diagnoseTouch()
+        _state.update { it.copy(touchDiagnostics = list) }
+        msg("Fix Touch completado ($fixed ajustes optimizados)")
+    }
 
     fun toggleHudOverlay() {
         if (_state.value.hudRunning) {

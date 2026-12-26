@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -190,6 +192,14 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     }
                 }
                 SwitchRow(
+                    title = "Auto-Boost al abrir juego",
+                    desc = "Activa FPS, RAM y HUD al abrir Free Fire; restaura todo al salir",
+                    checked = s.autoBoostRunning,
+                    onChange = { vm.toggleAutoBoost() },
+                    icon = Icons.Filled.RocketLaunch,
+                    tint = IceBlue
+                )
+                SwitchRow(
                     title = "Gráficos estilo Minecraft (0.45x Ultra FPS)",
                     desc = "Renderizado ligero 45% por Game Overlay (sin ban)",
                     checked = s.minecraftGraphics,
@@ -237,6 +247,17 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     icon = Icons.Filled.Dns,
                     tint = IceBlue
                 )
+
+                OutlinedButton(
+                    onClick = vm::runStorageFstrim,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, IceBlue.copy(alpha = 0.45f))
+                ) {
+                    Icon(Icons.Filled.Storage, null, tint = IceBlue)
+                    Spacer(Modifier.padding(4.dp))
+                    Text("Optimizar almacenamiento interno (fstrim)", color = TextPrimary, fontSize = 13.sp)
+                }
 
                 Text("DNS Privado", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

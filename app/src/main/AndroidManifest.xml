@@ -40,6 +40,15 @@
                 android:value="Real-time game performance HUD overlay" />
         </service>
 
+        <service
+            android:name=".overlay.GameWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Automatic game launch optimizer and restore" />
+        </service>
+
         <!-- Proveedor que recibe el binder de Shizuku -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
