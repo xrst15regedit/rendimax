@@ -12,10 +12,14 @@ import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.BatteryManager
@@ -34,6 +38,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import com.rendimax.app.MainActivity
 import com.rendimax.app.R
 import com.rendimax.app.core.DeviceInfoReader
 import com.rendimax.app.core.Optimizer
@@ -56,16 +61,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Menú Flotante Cyber-HUD estilo Zayon (Video 2):
- * - Disparador discreto: Línea celeste luminosa en el borde izquierdo (o Bola con logo VORTEX).
- * - Al tocarlo se abre el Cockpit Horizontal translúcido con:
- *   · Dial circular grande de FPS en tiempo real + CPU %, RAM %, Ping ms y Temp °C
- *   · Cuadrícula de botones con sub-paneles: Sensibilidad X/Y, Crosshair (círculos de color + sliders),
- *     Resolución (45% Minecraft a 100%), Limpiar RAM, Refresco Hz, Ver Toques, No Molestar y Ajustes HUD
- *   · Sliders arrastrables reales (SeekBar) de Brillo y Volumen en la parte inferior.
+ * Menú Flotante Cyber-HUD Poligonal (diseño exacto a las capturas de Zayon):
+ * - Chasis futurista con bordes biselados de 45°, brillo cian hielo y botón hexagonal rojo ✕.
+ * - 12 botones hexagonales (6 izq + 6 der): RAM, Ajustes, Sensibilidad, Resolución, Crosshair,
+ *   Monitor | Abrir app, Apagar, No Molestar, Refresco Hz (iluminado), Ver Toques, Captura.
+ * - Centro: Dial circular de FPS con rayitas radiales + micro-barras de RAM % y CPU %.
+ * - Abajo: Sliders arrastrables reales de Brillo y Volumen con lectura numérica.
+ * - Sub-panel Sensibilidad de 3 columnas con botones hexagonales −/+ y sliders X/Y (0.50..2.00).
  */
 class HudOverlayService : Service() {
 
@@ -78,30 +85,30 @@ class HudOverlayService : Service() {
 
     private var wm: WindowManager? = null
     private var triggerView: View? = null
-    private var triggerParams: WindowManager.LayoutParams? = null
-    private var panelContainer: LinearLayout? = null
-    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelContainer: FrameLayout? = null
+    private var miniMonitorView: TextView? = null
 
-    private var clockText: TextView? = null
+    private var headerTitleText: TextView? = null
     private var fpsDial: FpsDialView? = null
-    private var statsText: TextView? = null
+    private var ramBarView: SegmentedMiniBar? = null
+    private var cpuBarView: SegmentedMiniBar? = null
     private var statusToast: TextView? = null
 
     private var mainContent: LinearLayout? = null
     private var subContent: LinearLayout? = null
     private var activeSub = SubPanel.MAIN
 
-    // Configuración del disparador (por defecto: línea celeste lateral como Zayon)
+    // Configuración HUD
     private var useEdgeLine = true
-    private var hudAlpha = 0.92f
+    private var monitorEnabled = true
 
     // Estado Crosshair
     private var crosshairView: CrosshairCanvasView? = null
     private var crosshairEnabled = false
     private var crosshairStyle = 1
     private var crosshairColorIdx = 0
-    private var crosshairSize = 50 // 10..100
-    private var crosshairThickness = 50 // 10..100
+    private var crosshairSize = 50
+    private var crosshairThickness = 50
 
     private val crosshairColors = listOf(
         Color.parseColor("#FFFFFF"),
@@ -112,11 +119,14 @@ class HudOverlayService : Service() {
         Color.parseColor("#EC4899")
     )
 
-    // Estado Sensibilidad en el HUD (0.50 .. 2.00)
+    // Estado Sensibilidad (0.50 .. 2.00)
+    private var sensEnabled = true
+    private var touchAccel = true
+    private var sensAreaIdx = 1 // 0=Izq, 1=Todo, 2=Der, 3=Enfoque
     private var hudSensX = 1.20f
-    private var hudSensY = 1.40f
+    private var hudSensY = 1.70f
 
-    // Estado toggles rápidos
+    // Toggles
     private var dndActive = false
     private var showTouchesActive = false
     private var maxHzMode = true
@@ -175,6 +185,7 @@ class HudOverlayService : Service() {
 
         startInForeground()
         attachTriggerWindow()
+        syncMiniMonitor()
         running = true
         _isRunning.value = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
@@ -203,8 +214,8 @@ class HudOverlayService : Service() {
             NotificationChannel(chId, "VORTEX Menú Flotante", NotificationManager.IMPORTANCE_LOW)
         )
         val n = Notification.Builder(this, chId)
-            .setContentTitle("VORTEX Cyber-HUD listo")
-            .setContentText("Toca la línea celeste en el borde izquierdo para abrir el menú en el juego")
+            .setContentTitle("VORTEX Cyber-HUD activo")
+            .setContentText("Toca o desliza la línea celeste en el borde izquierdo para abrir el menú")
             .setSmallIcon(R.drawable.ic_stat_bolt)
             .setOngoing(true)
             .build()
@@ -213,15 +224,51 @@ class HudOverlayService : Service() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
 
-    private fun boxBg(fillHex: String, strokeHex: String, radiusDp: Int = 14, strokeDp: Int = 1): GradientDrawable =
+    private fun boxBg(fillHex: String, strokeHex: String, radiusDp: Int = 10): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(Color.parseColor(fillHex))
-            setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+            setStroke(dp(1), Color.parseColor(strokeHex))
         }
 
-    // ---------- 1. Disparador (Línea celeste lateral o Bola flotante con logo) ----------
+    // ---------- 1. Mini-Monitor superior izquierdo (FPS · Ping · °C) ----------
+
+    private fun syncMiniMonitor() {
+        if (monitorEnabled) {
+            if (miniMonitorView == null) {
+                val tv = TextView(this).apply {
+                    text = "⚡ 60 FPS"
+                    setTextColor(Color.parseColor("#E0F2FE"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = Typeface.MONOSPACE
+                    setTypeface(typeface, Typeface.BOLD)
+                    background = boxBg("#CC081322", "#38BDF8", 12)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                }
+                val lp = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = dp(18)
+                    y = dp(10)
+                }
+                wm?.addView(tv, lp)
+                miniMonitorView = tv
+            }
+        } else {
+            miniMonitorView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+            miniMonitorView = null
+        }
+    }
+
+    // ---------- 2. Disparador lateral celeste o Bola con logo ----------
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachTriggerWindow() {
@@ -229,24 +276,21 @@ class HudOverlayService : Service() {
 
         val holder = FrameLayout(this)
         if (useEdgeLine) {
-            // Línea luminosa celeste en el borde izquierdo (exacto a Zayon)
             val line = View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadii = floatArrayOf(0f, 0f, dp(6).toFloat(), dp(6).toFloat(), dp(6).toFloat(), dp(6).toFloat(), 0f, 0f)
                     setColor(Color.parseColor("#7DD3FC"))
                 }
-                layoutParams = FrameLayout.LayoutParams(dp(6), dp(68), Gravity.CENTER_VERTICAL or Gravity.START)
+                layoutParams = FrameLayout.LayoutParams(dp(5), dp(68), Gravity.CENTER_VERTICAL or Gravity.START)
             }
-            // Área táctil cómoda invisible alrededor de la línea (22dp)
-            holder.setPadding(0, dp(8), dp(14), dp(8))
+            holder.setPadding(0, dp(8), dp(16), dp(8))
             holder.addView(line)
         } else {
-            // Bola flotante con el logo de VORTEX
             val ball = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#E60B1524"))
+                    setColor(Color.parseColor("#E6081424"))
                     setStroke(dp(2), Color.parseColor("#7DD3FC"))
                 }
                 layoutParams = FrameLayout.LayoutParams(dp(44), dp(44))
@@ -254,8 +298,7 @@ class HudOverlayService : Service() {
             val logo = ImageView(this).apply {
                 setImageResource(R.drawable.ic_launcher_foreground)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                scaleX = 1.35f
-                scaleY = 1.35f
+                scaleX = 1.35f; scaleY = 1.35f
                 layoutParams = FrameLayout.LayoutParams(dp(44), dp(44))
             }
             ball.addView(logo)
@@ -273,7 +316,7 @@ class HudOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = if (useEdgeLine) 0 else dp(10)
-            y = dp(180)
+            y = dp(160)
         }
 
         var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moved = false
@@ -286,7 +329,7 @@ class HudOverlayService : Service() {
                     val dx = (ev.rawX - downX).roundToInt()
                     val dy = (ev.rawY - downY).roundToInt()
                     if (abs(dx) > 10 || abs(dy) > 10) moved = true
-                    if (useEdgeLine && dx > dp(24)) {
+                    if (useEdgeLine && dx > dp(22)) {
                         openMainPanel()
                         return@setOnTouchListener true
                     }
@@ -305,10 +348,9 @@ class HudOverlayService : Service() {
 
         wm?.addView(holder, lp)
         triggerView = holder
-        triggerParams = lp
     }
 
-    // ---------- 2. Panel Cyber-HUD Principal (Estilo Zayon Video 2) ----------
+    // ---------- 3. Panel Cyber-HUD Poligonal (exacto a las capturas) ----------
 
     private fun openMainPanel() {
         if (panelOpen) return
@@ -316,44 +358,24 @@ class HudOverlayService : Service() {
         triggerView?.visibility = View.GONE
         activeSub = SubPanel.MAIN
 
-        val root = LinearLayout(this).apply {
+        val outerFrame = FrameLayout(this)
+
+        val chassis = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = boxBg("#EB0A1220", "#4FA8D8", 22, 1)
-            setPadding(dp(14), dp(10), dp(14), dp(12))
-            alpha = hudAlpha
+            background = CyberChassisDrawable(resources.displayMetrics.density)
+            setPadding(dp(18), dp(12), dp(18), dp(14))
         }
 
-        // Barra superior: Hora centrada + botón cerrar panel
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Cabecera centrada: ♦ 01:51 AM ♦
+        val hdr = TextView(this).apply {
+            text = "♦  ${timeFormat.format(Date())}  ♦"
+            setTextColor(Color.parseColor("#E0F2FE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.12f
+            gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(6))
         }
-        val brand = TextView(this).apply {
-            text = "VORTEX"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val clk = TextView(this).apply {
-            text = "• ${timeFormat.format(Date())} •"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val hideBtn = TextView(this).apply {
-            text = "✕"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(2), dp(6), dp(2))
-            setOnClickListener { closeMainPanel() }
-        }
-        topBar.addView(brand)
-        topBar.addView(clk)
-        topBar.addView(hideBtn)
-
         val toast = TextView(this).apply {
             text = ""
             setTextColor(Color.parseColor("#22C55E"))
@@ -364,20 +386,32 @@ class HudOverlayService : Service() {
             setPadding(0, 0, 0, dp(4))
         }
 
-        // Contenedor principal (Cockpit horizontal)
         val main = buildCockpitContent()
         val sub = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
 
-        root.addView(topBar)
-        root.addView(toast)
-        root.addView(main)
-        root.addView(sub)
+        chassis.addView(hdr)
+        chassis.addView(toast)
+        chassis.addView(main)
+        chassis.addView(sub)
+
+        val chassisLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8); rightMargin = dp(6) }
+        outerFrame.addView(chassis, chassisLp)
+
+        // Botón hexagonal rojo ✕ en esquina superior derecha (exacto a las capturas!)
+        val closeHex = HexIconView(this, "✕", false, isDanger = true).apply {
+            setOnClickListener { closeMainPanel() }
+        }
+        val closeLp = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END)
+        outerFrame.addView(closeHex, closeLp)
 
         val screenW = resources.displayMetrics.widthPixels
-        val targetW = (screenW * 0.90f).roundToInt().coerceAtMost(dp(440))
+        val targetW = (screenW * 0.94f).roundToInt().coerceAtMost(dp(640))
         val lp = WindowManager.LayoutParams(
             targetW,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -388,13 +422,12 @@ class HudOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(32)
+            y = dp(18)
         }
 
-        wm?.addView(root, lp)
-        panelContainer = root
-        panelParams = lp
-        clockText = clk
+        wm?.addView(outerFrame, lp)
+        panelContainer = outerFrame
+        headerTitleText = hdr
         statusToast = toast
         mainContent = main
         subContent = sub
@@ -416,28 +449,32 @@ class HudOverlayService : Service() {
         }
     }
 
-    private fun makeHudTile(icon: String, label: String, active: Boolean = false, onClick: () -> Unit): LinearLayout {
+    private fun makeHexButton(
+        symbol: String,
+        label: String,
+        active: Boolean = false,
+        onClick: () -> Unit
+    ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = boxBg(if (active) "#1C3B57" else "#101B2B", if (active) "#7DD3FC" else "#22344D", 12)
-            setPadding(dp(4), dp(7), dp(4), dp(7))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(3))
+                setMargins(dp(2), dp(3), dp(2), dp(3))
             }
-            addView(TextView(context).apply {
-                text = icon
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                gravity = Gravity.CENTER
-            })
-            addView(TextView(context).apply {
+            val hex = HexIconView(context, symbol, active).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            }
+            val txt = TextView(context).apply {
                 text = label
                 setTextColor(if (active) Color.parseColor("#7DD3FC") else Color.parseColor("#E2E8F0"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-                typeface = Typeface.DEFAULT_BOLD
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 gravity = Gravity.CENTER
                 maxLines = 1
-            })
+                setPadding(0, dp(2), 0, 0)
+            }
+            addView(hex)
+            addView(txt)
             setOnClickListener { onClick() }
         }
     }
@@ -445,23 +482,19 @@ class HudOverlayService : Service() {
     private fun buildCockpitContent(): LinearLayout {
         val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Fila central: Izquierda (2x2) + Centro (Dial FPS) + Derecha (2x2)
+        // Fila principal: Izquierda (3x2 hexágonos) + Centro (Dial FPS + RAM/CPU bars) + Derecha (3x2 hexágonos)
         val midRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Columna Izquierda
+        // Izquierda (3x2)
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f)
         }
         val leftR1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        leftR1.addView(makeHudTile("🎯", "Sensi X/Y") { openSubPanel(SubPanel.SENSITIVITY) })
-        leftR1.addView(makeHudTile("✚", "Crosshair", crosshairEnabled) { openSubPanel(SubPanel.CROSSHAIR) })
-        val leftR2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        leftR2.addView(makeHudTile("📐", "Resolución") { openSubPanel(SubPanel.RESOLUTION) })
-        leftR2.addView(makeHudTile("⚡", "Limpiar RAM") {
+        leftR1.addView(makeHexButton("⚡", "RAM") {
             scope.launch {
                 if (shizuku.status.value == ShizukuStatus.READY) {
                     val b = DeviceInfoReader.memory(this@HudOverlayService).availMb
@@ -472,67 +505,102 @@ class HudOverlayService : Service() {
                 }
             }
         })
+        leftR1.addView(makeHexButton("⚙", "Ajustes") { openSubPanel(SubPanel.SETTINGS) })
+        leftR1.addView(makeHexButton("🎯", "Sensibilidad", sensEnabled) { openSubPanel(SubPanel.SENSITIVITY) })
+
+        val leftR2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        leftR2.addView(makeHexButton("📐", "Resolución") { openSubPanel(SubPanel.RESOLUTION) })
+        leftR2.addView(makeHexButton("✚", "Crosshair", crosshairEnabled) { openSubPanel(SubPanel.CROSSHAIR) })
+        leftR2.addView(makeHexButton("📈", "Monitor", monitorEnabled) {
+            monitorEnabled = !monitorEnabled
+            syncMiniMonitor()
+            refreshMainCockpit()
+        })
         leftCol.addView(leftR1)
         leftCol.addView(leftR2)
 
-        // Centro: Dial Circular de FPS + CPU/RAM/Ping/Temp
+        // Centro: Dial circular FPS con rayitas + micro-barritas RAM y CPU
         val centerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f)
             setPadding(dp(4), 0, dp(4), 0)
         }
         val dial = FpsDialView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+            layoutParams = LinearLayout.LayoutParams(dp(86), dp(86))
         }
-        val stTxt = TextView(this).apply {
-            text = "CPU --% · RAM --%\n-- ms · --°C"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.MONOSPACE
+        val barsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
         }
-        centerCol.addView(dial)
-        centerCol.addView(stTxt)
-        fpsDial = dial
-        statsText = stTxt
+        val ramBar = SegmentedMiniBar(this, "RAM").apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(24), 1f).apply { rightMargin = dp(4) }
+        }
+        val cpuBar = SegmentedMiniBar(this, "CPU").apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(24), 1f).apply { leftMargin = dp(4) }
+        }
+        barsRow.addView(ramBar)
+        barsRow.addView(cpuBar)
 
-        // Columna Derecha
+        centerCol.addView(dial)
+        centerCol.addView(barsRow)
+        fpsDial = dial
+        ramBarView = ramBar
+        cpuBarView = cpuBar
+
+        // Derecha (3x2)
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f)
         }
         val rightR1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rightR1.addView(makeHudTile("🔄", if (maxHzMode) "${maxDeviceHz} Hz" else "60 Hz", maxHzMode) {
+        rightR1.addView(makeHexButton("↗", "Abrir app") {
+            closeMainPanel()
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+        rightR1.addView(makeHexButton("⏻", "Apagar") { stopSelf() })
+        rightR1.addView(makeHexButton("🔕", "No Molestar", dndActive) {
+            scope.launch {
+                if (shizuku.status.value == ShizukuStatus.READY) {
+                    dndActive = !dndActive
+                    optimizer.setDoNotDisturb(dndActive)
+                    handler.post { refreshMainCockpit() }
+                }
+            }
+        })
+
+        val rightR2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val curHz = if (maxHzMode) maxDeviceHz else 60
+        rightR2.addView(makeHexButton("$curHz", "Refresco", maxHzMode) {
             scope.launch {
                 if (shizuku.status.value == ShizukuStatus.READY) {
                     maxHzMode = !maxHzMode
                     val t = if (maxHzMode) maxDeviceHz.toFloat() else 60f
                     optimizer.setRefreshRate(t, t)
-                    showHudFeedback("Refresco: ${t.roundToInt()} Hz")
+                    handler.post { refreshMainCockpit() }
                 }
             }
         })
-        rightR1.addView(makeHudTile("🔕", "No Molestar", dndActive) {
-            scope.launch {
-                if (shizuku.status.value == ShizukuStatus.READY) {
-                    dndActive = !dndActive
-                    optimizer.setDoNotDisturb(dndActive)
-                    showHudFeedback(if (dndActive) "No Molestar ON" else "No Molestar OFF")
-                }
-            }
-        })
-        val rightR2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rightR2.addView(makeHudTile("👆", "Ver Toques", showTouchesActive) {
+        rightR2.addView(makeHexButton("👆", "Ver Toques", showTouchesActive) {
             scope.launch {
                 if (shizuku.status.value == ShizukuStatus.READY) {
                     showTouchesActive = !showTouchesActive
                     shizuku.exec("settings put system show_touches ${if (showTouchesActive) "1" else "0"}")
-                    showHudFeedback(if (showTouchesActive) "Ver Toques ON" else "Ver Toques OFF")
+                    handler.post { refreshMainCockpit() }
                 }
             }
         })
-        rightR2.addView(makeHudTile("⚙", "Ajustes") { openSubPanel(SubPanel.SETTINGS) })
+        rightR2.addView(makeHexButton("📷", "Captura") {
+            closeMainPanel()
+            scope.launch {
+                delay(300)
+                if (shizuku.status.value == ShizukuStatus.READY) {
+                    val ts = System.currentTimeMillis()
+                    shizuku.exec("mkdir -p /sdcard/Pictures/VORTEX && screencap -p /sdcard/Pictures/VORTEX/shot_$ts.png")
+                }
+            }
+        })
         rightCol.addView(rightR1)
         rightCol.addView(rightR2)
 
@@ -540,27 +608,32 @@ class HudOverlayService : Service() {
         midRow.addView(centerCol)
         midRow.addView(rightCol)
 
-        // Fila inferior: Sliders reales de Brillo (☀) y Volumen (🔊) como en el Video 2 de Zayon
+        // Fila inferior: Sliders Brillo y Volumen con lectura numérica (exacto a la Captura 2!)
         val slidersRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(10), dp(2), dp(2))
+            setPadding(dp(4), dp(10), dp(4), dp(0))
         }
 
         val curBright = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 140)
+        val brValTxt = TextView(this).apply {
+            text = "${(curBright * 100 / 255)}"
+            setTextColor(Color.parseColor("#CBD5E1")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.MONOSPACE
+            setPadding(dp(4), 0, dp(10), 0)
+        }
         val brSeek = SeekBar(this).apply {
-            max = 240
-            progress = (curBright - 15).coerceIn(0, 240)
+            max = 240; progress = (curBright - 15).coerceIn(0, 240)
             progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = (p + 15).coerceIn(15, 255)
+                    brValTxt.text = "${v * 100 / 255}"
                     if (fromUser) {
-                        val valB = (p + 15).coerceIn(15, 255)
                         scope.launch {
                             if (shizuku.status.value == ShizukuStatus.READY) {
-                                shizuku.exec("settings put system screen_brightness_mode 0; settings put system screen_brightness $valB")
+                                shizuku.exec("settings put system screen_brightness_mode 0; settings put system screen_brightness $v")
                             }
                         }
                     }
@@ -572,34 +645,52 @@ class HudOverlayService : Service() {
 
         val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
         val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8
+        val volValTxt = TextView(this).apply {
+            text = "${curVol * 100 / maxVol.coerceAtLeast(1)}"
+            setTextColor(Color.parseColor("#CBD5E1")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.MONOSPACE
+            setPadding(dp(10), 0, dp(4), 0)
+        }
         val volSeek = SeekBar(this).apply {
-            max = maxVol
-            progress = curVol
+            max = maxVol; progress = curVol
             progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0)
-                    }
+                    volValTxt.text = "${p * 100 / maxVol.coerceAtLeast(1)}"
+                    if (fromUser) audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
 
-        slidersRow.addView(TextView(this).apply { text = "☀"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) })
+        slidersRow.addView(TextView(this).apply { text = "☀"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setTextColor(Color.WHITE) })
         slidersRow.addView(brSeek)
-        slidersRow.addView(TextView(this).apply { text = "  🔊"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) })
+        slidersRow.addView(brValTxt)
+        slidersRow.addView(volValTxt)
         slidersRow.addView(volSeek)
+        slidersRow.addView(TextView(this).apply { text = "🔊"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setTextColor(Color.WHITE) })
 
         wrapper.addView(midRow)
         wrapper.addView(slidersRow)
         return wrapper
     }
 
-    // ---------- 3. Sub-paneles interactivos (Sensibilidad, Crosshair, Resolución, Ajustes) ----------
+    private fun refreshMainCockpit() {
+        val parent = mainContent?.parent as? LinearLayout ?: return
+        val idx = parent.indexOfChild(mainContent)
+        if (idx >= 0) {
+            parent.removeViewAt(idx)
+            val rebuilt = buildCockpitContent()
+            if (activeSub != SubPanel.MAIN) rebuilt.visibility = View.GONE
+            parent.addView(rebuilt, idx)
+            mainContent = rebuilt
+            updateLiveTelemetry()
+        }
+    }
+
+    // ---------- 4. Sub-paneles (Sensibilidad 3 columnas exacto a Captura 1, Crosshair, Resolución, Ajustes) ----------
 
     private fun openSubPanel(panel: SubPanel) {
         activeSub = panel
@@ -608,25 +699,29 @@ class HudOverlayService : Service() {
         mainContent?.visibility = View.GONE
         sub.visibility = View.VISIBLE
 
-        // Botón volver al menú
-        val backRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(8))
+        headerTitleText?.text = when (panel) {
+            SubPanel.SENSITIVITY -> "♦  SENSIBILIDAD  ♦"
+            SubPanel.CROSSHAIR -> "♦  CROSSHAIR  ♦"
+            SubPanel.RESOLUTION -> "♦  RESOLUCIÓN  ♦"
+            SubPanel.SETTINGS -> "♦  AJUSTES HUD  ♦"
+            else -> "♦  ${timeFormat.format(Date())}  ♦"
         }
+
         val backBtn = TextView(this).apply {
-            text = "← VOLVER AL MENÚ"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            text = "<  VOLVER AL MENÚ"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(8))
             setOnClickListener {
                 sub.visibility = View.GONE
                 mainContent?.visibility = View.VISIBLE
                 activeSub = SubPanel.MAIN
+                headerTitleText?.text = "♦  ${timeFormat.format(Date())}  ♦"
+                refreshMainCockpit()
             }
         }
-        backRow.addView(backBtn)
-        sub.addView(backRow)
+        sub.addView(backBtn)
 
         when (panel) {
             SubPanel.SENSITIVITY -> buildSensitivitySubPanel(sub)
@@ -638,99 +733,170 @@ class HudOverlayService : Service() {
     }
 
     private fun buildSensitivitySubPanel(sub: LinearLayout) {
-        val lblX = TextView(this).apply {
-            text = String.format(Locale.US, "Sensibilidad X (Horizontal): %.2f", hudSensX)
-            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
+        // Layout de 2 columnas anchas (Izquierda: Toggles + Botones CANCELAR/GUARDAR | Derecha: Sliders Y y X con −/+ hexagonales)
+        val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) }
         }
-        val seekX = SeekBar(this).apply {
-            max = 150
-            progress = ((hudSensX - 0.50f) * 100).roundToInt().coerceIn(0, 150)
-            progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
-                    hudSensX = 0.50f + p / 100f
-                    lblX.text = String.format(Locale.US, "Sensibilidad X (Horizontal): %.2f", hudSensX)
+
+        fun makeToggleCard(title: String, desc: String, state: Boolean, onTap: () -> Unit): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = boxBg(if (state) "#132D46" else "#0D1A2B", if (state) "#7DD3FC" else "#23364F", 10)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
                 }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
-        val lblY = TextView(this).apply {
-            text = String.format(Locale.US, "Sensibilidad Y (Vertical): %.2f", hudSensY)
-            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(6), 0, 0)
-        }
-        val seekY = SeekBar(this).apply {
-            max = 150
-            progress = ((hudSensY - 0.50f) * 100).roundToInt().coerceIn(0, 150)
-            progressTintList = ColorStateList.valueOf(Color.parseColor("#22C55E"))
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
-                    hudSensY = 0.50f + p / 100f
-                    lblY.text = String.format(Locale.US, "Sensibilidad Y (Vertical): %.2f", hudSensY)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
-        val saveBtn = TextView(this).apply {
-            text = "GUARDAR Y APLICAR"
-            setTextColor(Color.parseColor("#05131E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = boxBg("#7DD3FC", "#A5E3FF", 12)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(context).apply { text = title; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); typeface = Typeface.DEFAULT_BOLD })
+                    addView(TextView(context).apply { text = desc; setTextColor(Color.parseColor("#8EA4BC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f) })
+                })
+                addView(TextView(context).apply {
+                    text = if (state) "ON" else "OFF"
+                    setTextColor(if (state) Color.parseColor("#05131E") else Color.parseColor("#94A3B8"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
+                    background = boxBg(if (state) "#7DD3FC" else "#152336", "#7DD3FC", 6)
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                })
+                setOnClickListener { onTap() }
             }
+        }
+
+        left.addView(makeToggleCard("Activar sensibilidad", "Aplicar a toques en juego", sensEnabled) {
+            sensEnabled = !sensEnabled; openSubPanel(SubPanel.SENSITIVITY)
+        })
+        left.addView(makeToggleCard("Aceleración táctil", "Más rápido = más lejos", touchAccel) {
+            touchAccel = !touchAccel; openSubPanel(SubPanel.SENSITIVITY)
+        })
+
+        // Botones CANCELAR / GUARDAR (exactos a Captura 1)
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+        btnRow.addView(TextView(this).apply {
+            text = "CANCELAR"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#0C1624", "#64748B", 8); setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4) }
+            setOnClickListener {
+                sub.visibility = View.GONE; mainContent?.visibility = View.VISIBLE; activeSub = SubPanel.MAIN
+            }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = "GUARDAR"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#7DD3FC", "#A5E3FF", 8); setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }
             setOnClickListener {
                 scope.launch {
                     if (shizuku.status.value == ShizukuStatus.READY) {
-                        val avg = ((hudSensX * 0.45f + hudSensY * 0.55f) * 100).roundToInt()
-                        val ptr = (((avg - 100) / 100f) * 7f).roundToInt().coerceIn(-7, 7)
-                        val lp = (400 - ((hudSensY * 100 - 100) * 2f).roundToInt()).coerceIn(160, 500)
-                        shizuku.exec("settings put system pointer_speed $ptr; settings put secure long_press_timeout $lp; settings put system touch_sensitivity_mode 1")
-                        showHudFeedback("Sensibilidad X:${"%.2f".format(hudSensX)} Y:${"%.2f".format(hudSensY)} aplicada ✓")
+                        if (sensEnabled) {
+                            val avg = ((hudSensX * 0.45f + hudSensY * 0.55f) * 100).roundToInt()
+                            val ptr = (((avg - 100) / 100f) * 7f).roundToInt().coerceIn(-7, 7)
+                            val lp = (400 - ((hudSensY * 100 - 100) * 2f).roundToInt()).coerceIn(150, 500)
+                            val acc = if (touchAccel) "1" else "0"
+                            shizuku.exec("settings put system pointer_speed $ptr; settings put secure long_press_timeout $lp; settings put system touch_sensitivity_mode $acc")
+                            showHudFeedback("Sensibilidad Y:${"%.2f".format(hudSensY)} X:${"%.2f".format(hudSensX)} guardada ✓")
+                        } else {
+                            shizuku.exec("settings put system pointer_speed 0; settings put secure long_press_timeout 400")
+                            showHudFeedback("Sensibilidad restablecida")
+                        }
                     }
                 }
             }
+        })
+        left.addView(btnRow)
+
+        // Derecha: Sensibilidad Y y Sensibilidad X con botones hexagonales − / + (exacto a Captura 1!)
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { leftMargin = dp(8) }
         }
-        sub.addView(lblX); sub.addView(seekX); sub.addView(lblY); sub.addView(seekY); sub.addView(saveBtn)
+
+        fun makeAxisRow(tag: String, label: String, getVal: () -> Float, setVal: (Float) -> Unit): LinearLayout {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val valTxt = TextView(this).apply {
+                text = String.format(Locale.US, "%.2f", getVal())
+                setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); typeface = Typeface.MONOSPACE; setTypeface(typeface, Typeface.BOLD)
+            }
+            top.addView(TextView(this).apply {
+                text = " $tag "; setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
+                background = boxBg("#7DD3FC", "#7DD3FC", 4)
+            })
+            top.addView(TextView(this).apply {
+                text = "  $label"; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            top.addView(valTxt)
+
+            val ctrl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, 0) }
+            lateinit var seek: SeekBar
+            val minus = HexIconView(this, "−", false).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                setOnClickListener {
+                    val nv = (getVal() - 0.05f).coerceIn(0.50f, 2.00f)
+                    setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
+                    seek.progress = ((nv - 0.50f) * 100).roundToInt()
+                }
+            }
+            seek = SeekBar(this).apply {
+                max = 150; progress = ((getVal() - 0.50f) * 100).roundToInt().coerceIn(0, 150)
+                progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
+                thumbTintList = ColorStateList.valueOf(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
+                        if (u) {
+                            val nv = 0.50f + p / 100f
+                            setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
+                        }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            val plus = HexIconView(this, "+", false).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                setOnClickListener {
+                    val nv = (getVal() + 0.05f).coerceIn(0.50f, 2.00f)
+                    setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
+                    seek.progress = ((nv - 0.50f) * 100).roundToInt()
+                }
+            }
+            ctrl.addView(minus); ctrl.addView(seek); ctrl.addView(plus)
+            box.addView(top); box.addView(ctrl)
+            return box
+        }
+
+        right.addView(makeAxisRow("Y", "Sensibilidad Y", { hudSensY }, { hudSensY = it }))
+        right.addView(makeAxisRow("X", "Sensibilidad X", { hudSensX }, { hudSensX = it }))
+
+        cols.addView(left); cols.addView(right)
+        sub.addView(cols)
     }
 
     private fun buildCrosshairSubPanel(sub: LinearLayout) {
-        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val statusBtn = TextView(this).apply {
-            text = if (crosshairEnabled) "Crosshair: ACTIVADO" else "Crosshair: APAGADO"
+            text = if (crosshairEnabled) "Activar Crosshair: ON" else "Activar Crosshair: OFF"
             setTextColor(if (crosshairEnabled) Color.parseColor("#05131E") else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
             background = boxBg(if (crosshairEnabled) "#7DD3FC" else "#142234", "#7DD3FC", 10)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener {
-                crosshairEnabled = !crosshairEnabled
-                syncCrosshairWindow()
-                openSubPanel(SubPanel.CROSSHAIR)
-            }
+            setOnClickListener { crosshairEnabled = !crosshairEnabled; syncCrosshairWindow(); openSubPanel(SubPanel.CROSSHAIR) }
         }
-        topRow.addView(statusBtn)
-        sub.addView(topRow)
+        sub.addView(statusBtn)
 
-        // Estilos
         val stylesRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(6)) }
         listOf("● Punto", "✚ Cruz", "◎ Círculo", "⊕ Táctica").forEachIndexed { idx, name ->
             stylesRow.addView(TextView(this).apply {
-                text = name
+                text = name; gravity = Gravity.CENTER
                 setTextColor(if (crosshairStyle == idx) Color.parseColor("#05131E") else Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = Typeface.DEFAULT_BOLD
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
                 background = boxBg(if (crosshairStyle == idx) "#7DD3FC" else "#101B2B", "#2B4666", 10)
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
-                gravity = Gravity.CENTER
                 setOnClickListener {
                     crosshairStyle = idx
                     crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness)
@@ -740,13 +906,11 @@ class HudOverlayService : Service() {
         }
         sub.addView(stylesRow)
 
-        // 6 Círculos de color reales (igual al Video 2 de Zayon!)
         val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(8)) }
         crosshairColors.forEachIndexed { idx, col ->
-            val circle = View(this).apply {
+            colorRow.addView(View(this).apply {
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(col)
+                    shape = GradientDrawable.OVAL; setColor(col)
                     if (crosshairColorIdx == idx) setStroke(dp(3), Color.WHITE)
                 }
                 layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { setMargins(dp(6), 0, dp(6), 0) }
@@ -755,12 +919,10 @@ class HudOverlayService : Service() {
                     crosshairView?.updateConfig(crosshairStyle, col, crosshairSize, crosshairThickness)
                     openSubPanel(SubPanel.CROSSHAIR)
                 }
-            }
-            colorRow.addView(circle)
+            })
         }
         sub.addView(colorRow)
 
-        // Sliders de Tamaño y Grosor
         val szSeek = SeekBar(this).apply {
             max = 90; progress = (crosshairSize - 10).coerceIn(0, 90)
             progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
@@ -774,15 +936,11 @@ class HudOverlayService : Service() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
-        sub.addView(TextView(this).apply { text = "Tamaño de mira"; setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f) })
+        sub.addView(TextView(this).apply { text = "Tamaño"; setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f) })
         sub.addView(szSeek)
     }
 
     private fun buildResolutionSubPanel(sub: LinearLayout) {
-        sub.addView(TextView(this).apply {
-            text = "Escala de resolución del juego (reinicia el juego tras cambiar):"
-            setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); setPadding(0, 0, 0, dp(8))
-        })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(0.45f to "45%\nMinecraft", 0.65f to "65%\nUltra FPS", 0.80f to "80%\nFluido", 1.0f to "100%\nNativa").forEach { (sc, lbl) ->
             row.addView(TextView(this).apply {
@@ -806,15 +964,15 @@ class HudOverlayService : Service() {
     }
 
     private fun buildSettingsSubPanel(sub: LinearLayout) {
-        val styleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
-        styleRow.addView(makeHudTile("▏", "Línea lateral", useEdgeLine) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(makeHexButton("▏", "Línea lateral", useEdgeLine) {
             useEdgeLine = true; attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
         })
-        styleRow.addView(makeHudTile("⚪", "Bola logo", !useEdgeLine) {
+        row.addView(makeHexButton("⚪", "Bola logo", !useEdgeLine) {
             useEdgeLine = false; attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
         })
-        styleRow.addView(makeHudTile("⏻", "Apagar HUD", false) { stopSelf() })
-        sub.addView(styleRow)
+        row.addView(makeHexButton("⏻", "Apagar HUD", false) { stopSelf() })
+        sub.addView(row)
     }
 
     private fun syncCrosshairWindow() {
@@ -841,22 +999,26 @@ class HudOverlayService : Service() {
     }
 
     private fun updateLiveTelemetry() {
-        if (!panelOpen) return
         val mem = DeviceInfoReader.memory(this)
         val cpu = DeviceInfoReader.cpu()
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val tempC = (bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
         val hot = tempC >= 42.0f
-        val pingStr = if (currentPingMs > 0) "${currentPingMs} ms" else "-- ms"
+        val pingStr = if (currentPingMs > 0) "${currentPingMs}ms" else "--"
 
-        clockText?.text = "• ${timeFormat.format(Date())} •"
-        fpsDial?.update(currentFps, maxDeviceHz, hot)
-        statsText?.text = String.format(
-            Locale.US,
-            "CPU %d%% · RAM %d%%\n%s · %.1f°C%s",
-            cpu.usagePercent, mem.usedPercent, pingStr, tempC, if (hot) " 🔥" else ""
-        )
-        statsText?.setTextColor(Color.parseColor(if (hot) "#FF6B6B" else "#94A3B8"))
+        miniMonitorView?.text = if (hot) {
+            String.format(Locale.US, "⚡ %d FPS · %s · 🔥%.0f°C", currentFps, pingStr, tempC)
+        } else {
+            String.format(Locale.US, "⚡ %d FPS · %s · %.0f°C", currentFps, pingStr, tempC)
+        }
+        miniMonitorView?.background = boxBg("#CC081322", if (hot) "#EF4444" else "#38BDF8", 12)
+
+        if (panelOpen && activeSub == SubPanel.MAIN) {
+            headerTitleText?.text = "♦  ${timeFormat.format(Date())}  ♦"
+            fpsDial?.update(currentFps, maxDeviceHz, hot)
+            ramBarView?.update(mem.usedPercent)
+            cpuBarView?.update(cpu.usagePercent)
+        }
     }
 
     override fun onDestroy() {
@@ -868,49 +1030,179 @@ class HudOverlayService : Service() {
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         triggerView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         panelContainer?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        miniMonitorView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         crosshairView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         super.onDestroy()
     }
 
-    /** Dial circular de FPS en tiempo real dibujado en Canvas (igual al centro del Video 2 de Zayon). */
+    // ---------- Vistas Custom Canvas (Chasis Poligonal, Hexágonos, Dial FPS con rayitas, Mini-barras) ----------
+
+    private class CyberChassisDrawable(private val density: Float) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#6BC5F8")
+            strokeWidth = 1.5f * density
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat(); val h = b.height().toFloat()
+            val cut = 18f * density
+            val p = Path().apply {
+                moveTo(cut, 2f)
+                lineTo(w - cut, 2f)
+                lineTo(w - 2f, cut)
+                lineTo(w - 2f, h - cut)
+                lineTo(w - cut, h - 2f)
+                lineTo(cut, h - 2f)
+                lineTo(2f, h - cut)
+                lineTo(2f, cut)
+                close()
+            }
+            fillPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                Color.parseColor("#E3091A2E"),
+                Color.parseColor("#E806101E"),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(p, fillPaint)
+            canvas.drawPath(p, strokePaint)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class HexIconView(
+        ctx: Context,
+        private val symbol: String,
+        private val active: Boolean,
+        private val isDanger: Boolean = false
+    ) : View(ctx) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val path = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f; val cy = height / 2f
+            val r = (minOf(width, height) / 2f) - 2f * resources.displayMetrics.density
+            path.reset()
+            for (i in 0 until 6) {
+                val angle = Math.toRadians((60 * i - 30).toDouble())
+                val x = cx + (r * cos(angle)).toFloat()
+                val y = cy + (r * sin(angle)).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+
+            fill.color = when {
+                isDanger -> Color.parseColor("#E62A0D12")
+                active -> Color.parseColor("#7DD3FC")
+                else -> Color.parseColor("#B30B1726")
+            }
+            stroke.color = when {
+                isDanger -> Color.parseColor("#EF4444")
+                active -> Color.parseColor("#E0F2FE")
+                else -> Color.parseColor("#4C789E")
+            }
+            stroke.strokeWidth = 1.4f * resources.displayMetrics.density
+            canvas.drawPath(path, fill)
+            canvas.drawPath(path, stroke)
+
+            txt.color = when {
+                isDanger -> Color.parseColor("#FCA5A5")
+                active -> Color.parseColor("#05131E")
+                else -> Color.WHITE
+            }
+            txt.textSize = (if (symbol.length >= 3) 11f else 14f) * resources.displayMetrics.density
+            val yOff = cy - (txt.descent() + txt.ascent()) / 2f
+            canvas.drawText(symbol, cx, yOff, txt)
+        }
+    }
+
     private class FpsDialView(ctx: Context) : View(ctx) {
         private var fps = 60
         private var maxHz = 60
         private var hot = false
-        private val bgArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; color = Color.parseColor("#1E3148"); strokeCap = Paint.Cap.ROUND
-        }
-        private val fgArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; color = Color.parseColor("#7DD3FC"); strokeCap = Paint.Cap.ROUND
+        private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = Color.parseColor("#3B6991")
         }
         private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
         private val lblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7DD3FC"); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+            color = Color.parseColor("#94A3B8"); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
-        private val rect = RectF()
 
         fun update(cur: Int, max: Int, isHot: Boolean) {
             fps = cur; maxHz = max.coerceAtLeast(60); hot = isHot; invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
             val d = resources.displayMetrics.density
-            val stroke = 5.5f * d
-            bgArc.strokeWidth = stroke
-            fgArc.strokeWidth = stroke
-            fgArc.color = Color.parseColor(if (hot) "#EF4444" else "#7DD3FC")
-            rect.set(stroke, stroke, width - stroke, height - stroke)
-            canvas.drawArc(rect, 135f, 270f, false, bgArc)
-            val sweep = 270f * (fps.toFloat() / maxHz).coerceIn(0.05f, 1f)
-            canvas.drawArc(rect, 135f, sweep, false, fgArc)
+            val cx = width / 2f; val cy = height / 2f
+            val rOuter = minOf(width, height) / 2f - 2f * d
+            val rInner = rOuter - 7f * d
+            val ratio = (fps.toFloat() / maxHz).coerceIn(0.05f, 1f)
+            val totalTicks = 28
+            val activeTicks = (totalTicks * ratio).roundToInt()
 
-            numPaint.textSize = 22f * d
-            lblPaint.textSize = 9.5f * d
-            canvas.drawText("$fps", width / 2f, height / 2f + 5f * d, numPaint)
-            canvas.drawText("FPS", width / 2f, height / 2f + 19f * d, lblPaint)
+            tickPaint.strokeWidth = 1.8f * d
+            for (i in 0 until totalTicks) {
+                val deg = 135.0 + (270.0 * i / (totalTicks - 1))
+                val rad = Math.toRadians(deg)
+                tickPaint.color = when {
+                    i < activeTicks && hot -> Color.parseColor("#EF4444")
+                    i < activeTicks -> Color.parseColor("#7DD3FC")
+                    else -> Color.parseColor("#243A54")
+                }
+                canvas.drawLine(
+                    cx + (rInner * cos(rad)).toFloat(), cy + (rInner * sin(rad)).toFloat(),
+                    cx + (rOuter * cos(rad)).toFloat(), cy + (rOuter * sin(rad)).toFloat(),
+                    tickPaint
+                )
+            }
+            ringPaint.strokeWidth = 1.2f * d
+            canvas.drawCircle(cx, cy, rInner - 3f * d, ringPaint)
+
+            lblPaint.textSize = 8.5f * d
+            numPaint.textSize = 20f * d
+            canvas.drawText("FPS", cx, cy - 8f * d, lblPaint)
+            canvas.drawText("$fps", cx, cy + 12f * d, numPaint)
+        }
+    }
+
+    private class SegmentedMiniBar(ctx: Context, private val label: String) : View(ctx) {
+        private var pct = 0
+        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textAlign = Paint.Align.LEFT; typeface = Typeface.DEFAULT_BOLD
+        }
+        private val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        fun update(percent: Int) { pct = percent.coerceIn(0, 100); invalidate() }
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            txt.textSize = 9.5f * d
+            canvas.drawText("$label $pct%", 0f, 10f * d, txt)
+            val segs = 8
+            val filled = (segs * pct / 100f).roundToInt()
+            val gap = 2f * d
+            val segW = (width - gap * (segs - 1)) / segs
+            val top = 14f * d; val bot = 18.5f * d
+            for (i in 0 until segs) {
+                segPaint.color = if (i < filled) Color.parseColor("#7DD3FC") else Color.parseColor("#1D3048")
+                val l = i * (segW + gap)
+                canvas.drawRect(l, top, l + segW, bot, segPaint)
+            }
         }
     }
 
