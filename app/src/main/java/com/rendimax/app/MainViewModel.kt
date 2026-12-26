@@ -28,6 +28,7 @@ import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.core.SensitivityResult
 import com.rendimax.app.core.StorageSnapshot
+import com.rendimax.app.core.SystemTurboEngine
 import com.rendimax.app.core.TextureLevel
 import com.rendimax.app.core.TexturePreset
 import com.rendimax.app.core.TouchDiagnosticItem
@@ -121,6 +122,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val shizuku = ShizukuManager(ctx)
     private val store = RestoreStore(ctx)
     private val optimizer = Optimizer(ctx, shizuku, store)
+    private val turboEngine = SystemTurboEngine(optimizer)
     private val prefs = ctx.getSharedPreferences("settings", 0)
 
     private val _state = MutableStateFlow(UiState())
@@ -341,6 +343,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Interruptor Maestro VORTEX (estilo Void ADB) ----------
+
+    fun runDeepTurboSuite() = task("Ejecutando Motores Integrados VORTEX…") {
+        val s = _state.value
+        val games = s.games.filter { it.pkg in s.selectedGames }
+        val before = DeviceInfoReader.memory(ctx).availMb
+        val tr = turboEngine.runFullTurboSuite(
+            games = games,
+            memBeforeMb = before,
+            readMemAfter = { DeviceInfoReader.memory(ctx).availMb },
+            onStep = { setBusy(it) }
+        )
+        val okCount = tr.steps.count { it.ok }
+        _state.update {
+            it.copy(
+                vortexActive = true,
+                fixedPerfEnabled = true,
+                blursDisabled = true,
+                netRestrictEnabled = true,
+                antiLagEnabled = true,
+                bgLoaded = false
+            )
+        }
+        msg("Turbo Suite ON · ${tr.hibernatedCount} apps hibernadas · +${tr.freedMb} MB RAM ($okCount/${tr.steps.size})")
+    }
 
     fun toggleVortexMaster() {
         val s = _state.value

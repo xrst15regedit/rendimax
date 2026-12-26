@@ -3,6 +3,7 @@ package com.rendimax.app.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +11,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
@@ -140,10 +143,11 @@ fun RendiMaxTheme(content: @Composable () -> Unit) {
 
 fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 680f),
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 650f),
         label = "bounce"
     )
     this
@@ -155,7 +159,10 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
             interactionSource = interaction,
             indication = LocalIndication.current,
             enabled = enabled,
-            onClick = onClick
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
         )
 }
 
@@ -298,7 +305,7 @@ fun StatusPill(text: String, active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Botón principal estilo Zayon: celeste cristal con texto negro abisal (máximo contraste). */
+/** Botón principal estilo Zayon con animación de destello Shimmer y rebote háptico. */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -308,6 +315,13 @@ fun PrimaryButton(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val inf = rememberInfiniteTransition(label = "shimmer")
+    val shift by inf.animateFloat(
+        initialValue = -300f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "shimmerShift"
+    )
     Box(
         modifier
             .bounceClick(onClick = onClick)
@@ -316,6 +330,18 @@ fun PrimaryButton(
             .background(IceButtonBrush),
         contentAlignment = Alignment.Center
     ) {
+        // Destello luminoso animado recorriendo el botón
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.32f), Color.Transparent),
+                        start = Offset(shift, 0f),
+                        end = Offset(shift + 180f, 120f)
+                    )
+                )
+        )
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             if (icon != null) {
                 Icon(icon, null, tint = OnIce, modifier = Modifier.size(19.dp))

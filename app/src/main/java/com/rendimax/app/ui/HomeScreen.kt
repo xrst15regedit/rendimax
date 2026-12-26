@@ -233,6 +233,15 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 icon = Icons.Filled.PowerSettingsNew,
                 onClick = vm::toggleVortexMaster
             )
+
+            // Motores internos integrados (Hibernación Brevent + GPU + Red + fstrim)
+            PrimaryButton(
+                text = "EJECUTAR TURBO SUITE (5 MOTORES)",
+                icon = Icons.Filled.RocketLaunch,
+                height = 46.dp,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = vm::runDeepTurboSuite
+            )
         }
 
         if (s.shizuku != ShizukuStatus.READY) {
