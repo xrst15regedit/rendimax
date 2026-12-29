@@ -84,7 +84,13 @@ fun AppRoot(vm: MainViewModel) {
                     Modifier
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xEE0D1521))
-                        .border(1.dp, BorderGlow.copy(alpha = 0.4f), RoundedCornerShape(50))
+                        .border(
+                            1.dp,
+                            Brush.horizontalGradient(
+                                listOf(IceBlue.copy(alpha = 0.55f), HolidayGold.copy(alpha = 0.55f), IceBlue.copy(alpha = 0.45f))
+                            ),
+                            RoundedCornerShape(50)
+                        )
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -145,6 +151,8 @@ fun AppRoot(vm: MainViewModel) {
                     }
                 }
             }
+            // Nieve festiva cristalina animada sobre toda la pantalla (no bloquea toques)
+            SnowfallOverlay(enabled = s.snowEnabled)
         }
     }
 

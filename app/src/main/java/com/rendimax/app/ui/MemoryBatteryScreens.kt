@@ -17,17 +17,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.BlurOff
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -106,6 +108,26 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
         )
 
         if (section == 0) {
+            // MODO OVERDRIVE / POTENCIA EXTREMA (Real, con aviso de calor)
+            Panel(
+                title = if (s.overdriveEnabled) "🔥 MODO OVERDRIVE · ACTIVO" else "🔥 Modo Overdrive (Potencia Extrema)",
+                accent = if (s.overdriveEnabled) HolidayGold else AccentRed
+            ) {
+                Text(
+                    "Desbloquea el recorte térmico software (`thermalservice`), corta sincronización en 2º plano, pone animaciones en 0x, congela procesos y libera toda la CPU/GPU para tus juegos" +
+                        if (s.shizukuUid == 0) " + Gobernador ROOT Performance." else ". Aviso: puede calentar más el equipo a cambio de máxima fluidez.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                PrimaryButton(
+                    text = if (s.overdriveEnabled) "DESACTIVAR OVERDRIVE" else "ACTIVAR POTENCIA EXTREMA",
+                    icon = Icons.Filled.LocalFireDepartment,
+                    brush = if (s.overdriveEnabled) GoldButtonBrush else OverdriveButtonBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.toggleOverdriveMode(!s.overdriveEnabled) }
+                )
+            }
+
             // Motor Anti-Lag Directo (1 toque — limpia RAM, caché, blurs, logs, fstrim y Wi-Fi)
             Panel(title = "Eliminar Lag y Tirones (Motor Real)", accent = AccentEmerald) {
                 Text(
@@ -297,17 +319,87 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                 }
             }
         } else {
-            Panel(title = "Estado de Batería y Térmico") {
+            Panel(title = "Telemetría de Batería y Carga Real", accent = HolidayGold) {
                 LinearProgressIndicator(
                     progress = { s.battery.level / 100f },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
-                    color = if (s.battery.level <= 20) AccentRed else AccentGreen,
+                    modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50)),
+                    color = if (s.battery.level <= 20) AccentRed else AccentEmerald,
                     trackColor = Color(0xFF172233)
                 )
-                KeyValue("Nivel", "${s.battery.level}%" + if (s.battery.charging) " (cargando)" else "")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SpecTile(
+                        "Nivel",
+                        "${s.battery.level}%" + if (s.battery.charging) " ⚡" else "",
+                        Modifier.weight(1f),
+                        highlight = if (s.battery.charging) HolidayGold else AccentEmerald
+                    )
+                    SpecTile(
+                        "Potencia",
+                        if (s.battery.watts > 0.1f) String.format(Locale.US, "%.1f W", s.battery.watts) else "—",
+                        Modifier.weight(1f),
+                        highlight = IceBlue
+                    )
+                    SpecTile(
+                        "Corriente",
+                        "${kotlin.math.abs(s.battery.currentMa)} mA",
+                        Modifier.weight(1f)
+                    )
+                }
+                KeyValue("Voltaje", if (s.battery.voltageV > 0f) String.format(Locale.US, "%.2f V", s.battery.voltageV) else "—")
                 KeyValue("Temperatura", String.format(Locale.US, "%.1f °C", s.battery.tempC))
                 KeyValue("Estado térmico", s.battery.thermal)
             }
+
+            // Acelerador de Carga Rápida Real
+            Panel(
+                title = if (s.fastChargeEnabled) "⚡ Carga Rápida · ACTIVA" else "⚡ Acelerador de Carga Rápida",
+                accent = HolidayGold
+            ) {
+                Text(
+                    "Activa carga rápida/súper rápida OEM (Samsung), baja pantalla a 60 Hz y brillo bajo, apaga escaneos Wi-Fi/BT, sincronización y apps ocultas para que entre el máximo amperaje real y cargue más rápido y frío.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                PrimaryButton(
+                    text = if (s.fastChargeEnabled) "DESACTIVAR CARGA RÁPIDA" else "ACELERAR CARGA RÁPIDA AHORA",
+                    icon = Icons.Filled.BatteryChargingFull,
+                    brush = GoldButtonBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.toggleFastCharge(!s.fastChargeEnabled) }
+                )
+            }
+
+            // Optimizar Batería para Durar Más Horas
+            Panel(
+                title = if (s.batteryLongevityEnabled) "🔋 Autonomía Extendida · ACTIVA" else "🔋 Optimizar Batería (Durar Más)",
+                accent = AccentEmerald
+            ) {
+                Text(
+                    "Activa batería adaptable, 60 Hz, congelador nativo de procesos, apaga escaneos en 2º plano y duerme apps ociosas para estirar al máximo las horas de pantalla.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                PrimaryButton(
+                    text = if (s.batteryLongevityEnabled) "DESACTIVAR MODO AUTONOMÍA" else "OPTIMIZAR BATERÍA AHORA",
+                    icon = Icons.Filled.BatterySaver,
+                    brush = EmeraldButtonBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.toggleBatteryLongevity(!s.batteryLongevityEnabled) }
+                )
+            }
+
+            // Carga Directa sin Calentar (Bypass)
+            Panel(title = "🔌 Carga Directa al Jugar (Bypass)", accent = IceBlue) {
+                SwitchRow(
+                    title = "Carga Directa sin calentar",
+                    desc = "En Samsung con cargador rápido PD alimenta el teléfono directo sin cargar la batería mientras juegas.",
+                    checked = s.bypassCharging,
+                    onChange = vm::toggleBypassCharging,
+                    icon = Icons.Filled.BatteryChargingFull,
+                    tint = HolidayGold
+                )
+            }
+
             BatteryMode.entries.forEach { m ->
                 Panel(title = m.label) {
                     Text(m.description, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -325,7 +417,7 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.5f))
             ) {
-                Icon(Icons.Filled.Undo, null, tint = AccentAmber)
+                Icon(Icons.AutoMirrored.Filled.Undo, null, tint = AccentAmber)
                 Spacer(Modifier.padding(4.dp))
                 Text("Restablecer configuración original", color = TextPrimary)
             }

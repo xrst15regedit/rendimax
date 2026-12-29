@@ -509,6 +509,202 @@ class Optimizer(
     }
 
     /**
+     * MODO OVERDRIVE / POTENCIA EXTREMA (real, con aviso térmico):
+     * Empuja el hardware al máximo permitido por Android 14/15 vía Shizuku (y desbloquea
+     * gobernador CPU/GPU `performance` automáticamente si Shizuku corre con Root uid=0):
+     * - Desactiva recorte térmico de software (`cmd thermalservice override-status 0`)
+     * - Apaga sincronización en 2º plano y recorte de energía adaptativo
+     * - Congela apps en segundo plano (`am make-uid-idle` + `force-stop` + `cached_apps_freezer`)
+     * - Blurs OFF + Animaciones 0x + Hz máximos + Wi-Fi Baja Latencia + Game Mode Performance
+     */
+    suspend fun applyOverdriveMode(
+        enable: Boolean,
+        games: List<GameApp>,
+        isRoot: Boolean
+    ): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        val pkgs = games.map { it.pkg }
+        if (enable) {
+            step("Desbloquear límite térmico software (Overdrive)") {
+                sh("cmd thermalservice override-status 0").ok
+            }
+            step("Desactivar ahorro adaptativo de energía") {
+                val a = sh("cmd power set-adaptive-power-saver-enabled false").ok
+                val b = setBatterySaver(false)
+                a || b
+            }
+            step("Pantalla al máximo Hz, blurs OFF y animaciones 0x") {
+                val a = setMaxRefresh()
+                val b = setDisableWindowBlurs(true)
+                val c = setAnimations("0.0")
+                setForceMsaa(false)
+                a || b || c
+            }
+            step("Cortar sincronización y red en 2º plano (CPU + Ping)") {
+                sh("cmd content set-master-sync-automatically false")
+                val a = setRestrictBackgroundData(true)
+                val b = setWifiLowLatency(true)
+                a || b
+            }
+            step("Purgar y congelar procesos en 2º plano") {
+                setAggressiveRamPolicy(true)
+                val apps = listBackgroundApps(exclude = pkgs.toSet())
+                if (apps.isNotEmpty()) {
+                    val idleCmd = apps.joinToString("; ") { "am make-uid-idle --user 0 ${it.pkg}" }
+                    sh(idleCmd)
+                    killApps(apps.map { it.pkg })
+                } else {
+                    sh("am kill-all")
+                    trimCaches()
+                }
+                true
+            }
+            if (pkgs.isNotEmpty()) {
+                step("Game Mode Performance + Compilación rápida") {
+                    val gOk = setGamesMode(pkgs, GameMode.PERFORMANCE) > 0
+                    sh("cmd package compile -m speed-profile -f ${pkgs.first()}")
+                    gOk
+                }
+            }
+            if (isRoot) {
+                step("ROOT BOOST (uid 0): Gobernador CPU/GPU Performance") {
+                    val r1 = sh("for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > \$f 2>/dev/null; done")
+                    sh("echo 1 > /sys/class/kgsl/kgsl-3d0/force_clk_on 2>/dev/null; echo 0 > /sys/class/kgsl/kgsl-3d0/min_pwrlevel 2>/dev/null")
+                    r1.ok
+                }
+            }
+            store.setFlag(RestoreStore.FLAG_OVERDRIVE, true)
+        } else {
+            step("Restaurar control térmico del sistema") { sh("cmd thermalservice reset").ok }
+            step("Restaurar sincronización y energía adaptativa") {
+                sh("cmd power set-adaptive-power-saver-enabled true")
+                sh("cmd content set-master-sync-automatically true")
+                setRestrictBackgroundData(false)
+                setAnimations("0.5")
+            }
+            if (isRoot) {
+                step("Restaurar gobernador CPU schedutil") {
+                    sh("for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo schedutil > \$f 2>/dev/null; done").ok
+                }
+            }
+            store.setFlag(RestoreStore.FLAG_OVERDRIVE, false)
+        }
+        return steps
+    }
+
+    /**
+     * ACELERADOR DE CARGA RÁPIDA (Real):
+     * Habilita carga rápida / súper rápida OEM (Samsung One UI) y elimina el consumo parásito
+     * (apps en 2º plano, escaneo Wi-Fi/BLE, sincronización, Hz altos y calor térmico) para que
+     * entre el máximo amperaje real a la batería y cargue más rápido y más fría.
+     */
+    suspend fun applyFastChargeMode(enable: Boolean): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        if (enable) {
+            step("Habilitar Carga Rápida / Súper Rápida del sistema") {
+                val a = putSetting("system", "adaptive_fast_charging", "1")
+                val b = putSetting("system", "super_fast_charging", "1")
+                a || b
+            }
+            step("Restaurar térmico para carga fría y rápida") {
+                sh("cmd thermalservice reset").ok
+            }
+            step("Bajar pantalla a 60 Hz y brillo bajo (cero gasto extra)") {
+                val a = setRefreshRate(60f, 60f)
+                val b = putSetting("system", "screen_brightness_mode", "0") &&
+                    putSetting("system", "screen_brightness", "45")
+                a || b
+            }
+            step("Desactivar escaneos Wi-Fi/Bluetooth y sincronización") {
+                val a = putSetting("global", "wifi_scan_always_enabled", "0")
+                val b = putSetting("global", "ble_scan_always_enabled", "0")
+                sh("cmd content set-master-sync-automatically false")
+                setRestrictBackgroundData(true)
+                a || b
+            }
+            step("Detener apps ocultas que drenan carga") {
+                val apps = listBackgroundApps()
+                if (apps.isNotEmpty()) {
+                    sh(apps.joinToString("; ") { "am make-uid-idle --user 0 ${it.pkg}" })
+                    killApps(apps.map { it.pkg })
+                } else {
+                    sh("am kill-all")
+                }
+                true
+            }
+            store.setFlag(RestoreStore.FLAG_FAST_CHARGE, true)
+        } else {
+            step("Restaurar brillo, Hz y sincronización") {
+                putSetting("system", "screen_brightness_mode", "1")
+                setMaxRefresh()
+                sh("cmd content set-master-sync-automatically true")
+                setRestrictBackgroundData(false)
+                true
+            }
+            store.setFlag(RestoreStore.FLAG_FAST_CHARGE, false)
+        }
+        return steps
+    }
+
+    /**
+     * OPTIMIZADOR DE AUTONOMÍA (Para que la batería dure más horas en uso diario):
+     * Activa ahorro inteligente, 60 Hz, congelador de procesos, apaga escaneos en 2º plano
+     * y duerme apps ociosas sin romper notificaciones críticas.
+     */
+    suspend fun applyBatteryLongevityMode(enable: Boolean): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        if (enable) {
+            step("Activar batería adaptable y ahorro del sistema") {
+                val a = putSetting("global", "adaptive_battery_management_enabled", "1")
+                val b = putSetting("global", "app_standby_enabled", "1")
+                val c = setBatterySaver(true)
+                a || b || c
+            }
+            step("Pantalla a 60 Hz y blurs desactivados") {
+                val a = setRefreshRate(60f, 60f)
+                val b = setDisableWindowBlurs(true)
+                a || b
+            }
+            step("Apagar escaneo Wi-Fi/BLE en segundo plano") {
+                val a = putSetting("global", "wifi_scan_always_enabled", "0")
+                val b = putSetting("global", "ble_scan_always_enabled", "0")
+                a || b
+            }
+            step("Congelar procesos en caché y dormir apps ociosas") {
+                setAggressiveRamPolicy(true)
+                val apps = listBackgroundApps()
+                if (apps.isNotEmpty()) {
+                    restrictBackground(apps.map { it.pkg })
+                    killApps(apps.map { it.pkg })
+                }
+                true
+            }
+            store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, true)
+        } else {
+            step("Desactivar modo autonomía extendida") {
+                setBatterySaver(false)
+                setMaxRefresh()
+                putSetting("global", "wifi_scan_always_enabled", "1")
+                true
+            }
+            store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, false)
+        }
+        return steps
+    }
+
+    /**
      * Limpieza profunda de RAM utilizable tanto desde la app como desde el Cyber-HUD en partida.
      * Devuelve (appsCerradas, mbLiberados).
      */
@@ -976,6 +1172,19 @@ class Optimizer(
             store.setFlag(RestoreStore.FLAG_MAX_CACHED, false)
             n++
         }
+        if (store.getFlag(RestoreStore.FLAG_OVERDRIVE)) {
+            sh("cmd thermalservice reset")
+            sh("cmd power set-adaptive-power-saver-enabled true")
+            sh("cmd content set-master-sync-automatically true")
+            store.setFlag(RestoreStore.FLAG_OVERDRIVE, false)
+            n++
+        }
+        if (store.getFlag(RestoreStore.FLAG_FAST_CHARGE)) {
+            sh("cmd content set-master-sync-automatically true")
+            store.setFlag(RestoreStore.FLAG_FAST_CHARGE, false)
+            n++
+        }
+        store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, false)
         store.setFlag(RestoreStore.FLAG_BLURS_OFF, false)
         for (pkg in store.getSet(RestoreStore.SET_GAME_OVERLAYS)) {
             sh("device_config delete game_overlay $pkg")

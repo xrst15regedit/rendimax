@@ -53,6 +53,16 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
 
         ShizukuCard(s, vm)
 
+        Panel(title = "Temporada y Efectos Visuales", accent = HolidayGold) {
+            SwitchRow(
+                title = "❄ Animación de nieve (Navidad & Año Nuevo)",
+                desc = "Copos cristalinos y destellos dorados suaves sin consumir FPS.",
+                checked = s.snowEnabled,
+                onChange = vm::toggleSnowfall,
+                tint = HolidayGold
+            )
+        }
+
         Panel(title = "Restauración de fábrica (1 toque)", accent = Warn) {
             Text(
                 "Revierte absolutamente todo: tasa de refresco, resolución, DPI, saturación de color, 4x MSAA, " +

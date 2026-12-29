@@ -64,5 +64,8 @@ class RestoreStore(ctx: Context) {
         const val FLAG_NET_RESTRICT = "net_restrict"
         const val FLAG_BLURS_OFF = "blurs_off"
         const val FLAG_MAX_CACHED = "max_cached"
+        const val FLAG_OVERDRIVE = "overdrive"
+        const val FLAG_FAST_CHARGE = "fast_charge"
+        const val FLAG_BATTERY_LONGEVITY = "battery_longevity"
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,12 +29,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import com.rendimax.app.BuildConfig
+import com.rendimax.app.R
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -125,57 +131,90 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Top Bar estilo Zayon: "Inicio" + Estado HUD / Shizuku
+        // 1. Top Bar festivo: "Inicio" + Toggle Nieve + Estado HUD
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Inicio", color = TextPrimary, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-            StatusPill(
-                text = if (s.hudRunning) "HUD ON" else "HUD Juego",
-                active = s.hudRunning,
-                onClick = vm::toggleHudOverlay
-            )
-        }
-
-        // 2. Hero Brand Header (estilo Zayon: Emblema circular + TOUCH OPTIMIZE / VORTEX + dispositivo)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            AppLogo(Modifier.size(66.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "GAME SPACE & OPTIMIZER",
-                    color = TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(
+                    text = if (s.snowEnabled) "❄ Nieve" else "Nieve OFF",
+                    active = s.snowEnabled,
+                    onClick = { vm.toggleSnowfall(!s.snowEnabled) }
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "VORTEX",
-                        color = TextPrimary,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 2.sp
-                    )
-                    PillBadge("v${BuildConfig.VERSION_NAME}", IceBlue)
-                }
-                Text(
-                    text = if (d != null) "${d.displayName} · ${d.soc.removePrefix("Qualcomm ")}" else "Detectando equipo…",
-                    color = IceBlue,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                StatusPill(
+                    text = if (s.hudRunning) "HUD ON" else "HUD",
+                    active = s.hudRunning,
+                    onClick = vm::toggleHudOverlay
                 )
             }
         }
 
-        // 3. Tarjeta Hub "Entrar a Game Space" con borde degradado multicolor dinámico + Botón Maestro VORTEX
+        // 2. Banner Hero Edición Navidad & Año Nuevo 2027 (artwork cristal-oro + lectura nítida)
+        val bannerShape = RoundedCornerShape(22.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(142.dp)
+                .clip(bannerShape)
+                .border(
+                    1.2.dp,
+                    Brush.linearGradient(listOf(HolidayGold.copy(alpha = 0.78f), IceBlue.copy(alpha = 0.72f), HolidayCrimson.copy(alpha = 0.45f))),
+                    bannerShape
+                )
+        ) {
+            Image(
+                painter = painterResource(R.drawable.vortex_holiday_banner),
+                contentDescription = "VORTEX Navidad y Año Nuevo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Degradado oscuro suave a la izquierda para contraste impecable del texto
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xEB060B13),
+                            0.55f to Color(0xBF07101C),
+                            1.0f to Color(0x22060A10)
+                        )
+                    )
+            )
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                AppLogo(Modifier.size(62.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    PillBadge(ActiveSeason.badge, HolidayGold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "VORTEX",
+                            color = TextPrimary,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 2.sp
+                        )
+                        PillBadge("v${BuildConfig.VERSION_NAME}", IceBlue)
+                    }
+                    Text(
+                        text = if (d != null) "${d.displayName} · ${d.soc.removePrefix("Qualcomm ")}" else "Detectando equipo…",
+                        color = IceBright,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // 3. Tarjeta Hub "Entrar a Game Space" con borde festivo cian-oro-carmesí + Botón Maestro + Overdrive
         val hubShape = RoundedCornerShape(22.dp)
         Column(
             Modifier
@@ -183,16 +222,16 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 .clip(hubShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF122742), Color(0xFF141830), Color(0xFF0E1522))
+                        listOf(Color(0xFF122742), Color(0xFF17182E), Color(0xFF0E1522))
                     )
                 )
                 .border(
                     1.2.dp,
-                    Brush.linearGradient(listOf(Color(0xFF00F0FF), Color(0xFF818CF8), Color(0xFFEC4899))),
+                    Brush.linearGradient(listOf(IceBlue, HolidayGold, HolidayCrimson)),
                     hubShape
                 )
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 Modifier
@@ -207,10 +246,10 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                             .size(44.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF1B334B))
-                            .border(1.dp, IceBlue.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                            .border(1.dp, HolidayGold.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.RocketLaunch, null, tint = IceBright, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Filled.RocketLaunch, null, tint = HolidayGold, modifier = Modifier.size(22.dp))
                     }
                     Column {
                         Text("Entrar", color = TextSecondary, fontSize = 12.sp)
@@ -254,6 +293,18 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     onClick = vm::runQuickAntiLag
                 )
             }
+
+            // Botón MODO OVERDRIVE (Potencia Extrema real — desbloquea límite térmico + CPU/GPU)
+            PrimaryButton(
+                text = if (s.overdriveEnabled) "🔥 OVERDRIVE ACTIVO (TOCA PARA APAGAR)"
+                else if (s.shizukuUid == 0) "🔥 MODO OVERDRIVE + ROOT BOOST"
+                else "🔥 MODO OVERDRIVE (POTENCIA EXTREMA)",
+                icon = Icons.Filled.LocalFireDepartment,
+                height = 46.dp,
+                brush = if (s.overdriveEnabled) GoldButtonBrush else OverdriveButtonBrush,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { vm.toggleOverdriveMode(!s.overdriveEnabled) }
+            )
         }
 
         if (s.shizuku != ShizukuStatus.READY) {

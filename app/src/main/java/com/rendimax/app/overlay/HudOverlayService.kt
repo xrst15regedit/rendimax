@@ -379,10 +379,10 @@ class HudOverlayService : Service() {
             setPadding(dp(18), dp(12), dp(18), dp(14))
         }
 
-        // Cabecera centrada: ♦ 01:51 AM ♦
+        // Cabecera centrada festiva: ❄ 01:51 AM ✦
         val hdr = TextView(this).apply {
-            text = "♦  ${timeFormat.format(Date())}  ♦"
-            setTextColor(Color.parseColor("#E0F2FE"))
+            text = "❄  ${timeFormat.format(Date())}  ✦"
+            setTextColor(Color.parseColor("#FEF3C7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.12f
@@ -750,11 +750,11 @@ class HudOverlayService : Service() {
         sub.visibility = View.VISIBLE
 
         headerTitleText?.text = when (panel) {
-            SubPanel.SENSITIVITY -> "♦  SENSIBILIDAD  ♦"
-            SubPanel.CROSSHAIR -> "♦  CROSSHAIR  ♦"
-            SubPanel.RESOLUTION -> "♦  RESOLUCIÓN  ♦"
-            SubPanel.SETTINGS -> "♦  AJUSTES HUD  ♦"
-            else -> "♦  ${timeFormat.format(Date())}  ♦"
+            SubPanel.SENSITIVITY -> "❄  SENSIBILIDAD  ✦"
+            SubPanel.CROSSHAIR -> "❄  CROSSHAIR  ✦"
+            SubPanel.RESOLUTION -> "❄  RESOLUCIÓN  ✦"
+            SubPanel.SETTINGS -> "❄  AJUSTES HUD  ✦"
+            else -> "❄  ${timeFormat.format(Date())}  ✦"
         }
 
         val backBtn = TextView(this).apply {
@@ -767,7 +767,7 @@ class HudOverlayService : Service() {
                 sub.visibility = View.GONE
                 mainContent?.visibility = View.VISIBLE
                 activeSub = SubPanel.MAIN
-                headerTitleText?.text = "♦  ${timeFormat.format(Date())}  ♦"
+                headerTitleText?.text = "❄  ${timeFormat.format(Date())}  ✦"
                 refreshMainCockpit()
             }
         }
@@ -1146,7 +1146,7 @@ class HudOverlayService : Service() {
         miniMonitorView?.background = boxBg("#CC081322", if (hot) "#EF4444" else "#38BDF8", 12)
 
         if (panelOpen && activeSub == SubPanel.MAIN) {
-            headerTitleText?.text = "♦  ${timeFormat.format(Date())}  ♦"
+            headerTitleText?.text = "❄  ${timeFormat.format(Date())}  ✦"
             fpsDial?.update(currentFps, maxDeviceHz, hot)
             ramBarView?.update(mem.usedPercent)
             cpuBarView?.update(cpu.usagePercent)
@@ -1182,7 +1182,7 @@ class HudOverlayService : Service() {
         }
         private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.parseColor("#A5F3FC")
+            color = Color.parseColor("#FCD34D")
             strokeWidth = 2.4f * density
             strokeCap = Paint.Cap.ROUND
         }

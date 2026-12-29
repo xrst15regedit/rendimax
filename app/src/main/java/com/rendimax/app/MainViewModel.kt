@@ -52,7 +52,10 @@ data class BatterySnapshot(
     val level: Int = 0,
     val tempC: Float = 0f,
     val charging: Boolean = false,
-    val thermal: String = "Normal"
+    val thermal: String = "Normal",
+    val currentMa: Int = 0,
+    val voltageV: Float = 0f,
+    val watts: Float = 0f
 )
 
 data class UiState(
@@ -73,6 +76,10 @@ data class UiState(
     val selectedGames: Set<String> = emptySet(),
     // Rendimiento
     val vortexActive: Boolean = false,
+    val overdriveEnabled: Boolean = false,
+    val fastChargeEnabled: Boolean = false,
+    val batteryLongevityEnabled: Boolean = false,
+    val snowEnabled: Boolean = true,
     val minecraftGraphics: Boolean = false,
     val quickProfile: QuickPowerProfile = QuickPowerProfile.BALANCE,
     val bypassCharging: Boolean = false,
@@ -160,7 +167,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sensActive = prefs.getBoolean("sens_active", false),
                     bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING),
                     blursDisabled = store.getFlag(RestoreStore.FLAG_BLURS_OFF),
-                    netRestrictEnabled = store.getFlag(RestoreStore.FLAG_NET_RESTRICT)
+                    netRestrictEnabled = store.getFlag(RestoreStore.FLAG_NET_RESTRICT),
+                    overdriveEnabled = store.getFlag(RestoreStore.FLAG_OVERDRIVE),
+                    fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
+                    batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
+                    snowEnabled = prefs.getBoolean("holiday_snow", true)
                 )
             }
         }
@@ -239,6 +250,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val temp = (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
         val plugged = (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val voltageMv = i?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val voltageV = voltageMv / 1000f
+        val bm = ctx.getSystemService(BatteryManager::class.java)
+        val rawUa = try { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0 } catch (_: Exception) { 0 }
+        // Algunos fabricantes reportan µA y otros mA; normalizamos a mA reales
+        val ma = if (kotlin.math.abs(rawUa) > 20_000) rawUa / 1000 else rawUa
+        val watts = if (voltageV > 0f) (kotlin.math.abs(ma) * voltageV) / 1000f else 0f
         val thermal = when (ctx.getSystemService(PowerManager::class.java).currentThermalStatus) {
             PowerManager.THERMAL_STATUS_NONE -> "Normal"
             PowerManager.THERMAL_STATUS_LIGHT -> "Tibio"
@@ -246,7 +264,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             PowerManager.THERMAL_STATUS_SEVERE -> "Muy caliente"
             else -> "Crítico"
         }
-        return BatterySnapshot(level * 100 / scale.coerceAtLeast(1), temp, plugged, thermal)
+        return BatterySnapshot(
+            level = level * 100 / scale.coerceAtLeast(1),
+            tempC = temp,
+            charging = plugged,
+            thermal = thermal,
+            currentMa = ma,
+            voltageV = voltageV,
+            watts = watts
+        )
     }
 
     private fun msg(text: String) {
@@ -383,6 +409,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         msg("Anti-Lag aplicado ($okCount/${steps.size}) · +$freed MB RAM libres")
+    }
+
+    fun toggleOverdriveMode(enable: Boolean) = task(
+        if (enable) "Activando MODO OVERDRIVE (Potencia Extrema)…"
+        else "Desactivando Overdrive y restaurando térmico…"
+    ) {
+        val s = _state.value
+        val games = s.games.filter { it.pkg in s.selectedGames }
+        val isRoot = s.shizukuUid == 0
+        val steps = optimizer.applyOverdriveMode(enable, games, isRoot)
+        val okCount = steps.count { it.ok }
+        _state.update {
+            it.copy(
+                overdriveEnabled = enable && okCount > 0,
+                fastChargeEnabled = if (enable) false else it.fastChargeEnabled,
+                batteryLongevityEnabled = if (enable) false else it.batteryLongevityEnabled,
+                blursDisabled = if (enable) true else it.blursDisabled,
+                netRestrictEnabled = enable,
+                antiLagEnabled = if (enable) true else it.antiLagEnabled,
+                vortexActive = if (enable) true else it.vortexActive,
+                bgLoaded = false
+            )
+        }
+        msg(
+            if (enable) {
+                val rootTag = if (isRoot) " + ROOT CPU/GPU" else ""
+                "🔥 OVERDRIVE ACTIVO$rootTag ($okCount/${steps.size}) · Máxima potencia desbloqueada"
+            } else {
+                "Overdrive desactivado · Control térmico normal restaurado"
+            }
+        )
+    }
+
+    fun toggleFastCharge(enable: Boolean) = task(
+        if (enable) "Optimizando sistema para Carga Rápida…"
+        else "Restaurando ajustes tras Carga Rápida…"
+    ) {
+        val steps = optimizer.applyFastChargeMode(enable)
+        val okCount = steps.count { it.ok }
+        _state.update {
+            it.copy(
+                fastChargeEnabled = enable && okCount > 0,
+                overdriveEnabled = if (enable) false else it.overdriveEnabled,
+                bgLoaded = false
+            )
+        }
+        msg(
+            if (enable) "⚡ Carga Rápida activa ($okCount/${steps.size}) · Consumo oculto reducido al mínimo"
+            else "Carga Rápida desactivada · Pantalla y sincronización restauradas"
+        )
+    }
+
+    fun toggleBatteryLongevity(enable: Boolean) = task(
+        if (enable) "Optimizando batería para máxima duración…"
+        else "Desactivando modo autonomía extendida…"
+    ) {
+        val steps = optimizer.applyBatteryLongevityMode(enable)
+        val okCount = steps.count { it.ok }
+        _state.update {
+            it.copy(
+                batteryLongevityEnabled = enable && okCount > 0,
+                overdriveEnabled = if (enable) false else it.overdriveEnabled,
+                bgLoaded = false
+            )
+        }
+        msg(
+            if (enable) "🔋 Batería optimizada ($okCount/${steps.size}) · 60 Hz + escaneos OFF + apps dormidas"
+            else "Modo batería extendida desactivado"
+        )
+    }
+
+    fun toggleSnowfall(enabled: Boolean) {
+        prefs.edit().putBoolean("holiday_snow", enabled).apply()
+        _state.update { it.copy(snowEnabled = enabled) }
     }
 
     fun toggleVortexMaster() {
@@ -807,6 +907,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 vortexActive = false,
+                overdriveEnabled = false,
+                fastChargeEnabled = false,
+                batteryLongevityEnabled = false,
                 minecraftGraphics = false,
                 report = null,
                 fixedPerfEnabled = false,

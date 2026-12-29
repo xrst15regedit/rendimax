@@ -47,9 +47,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -76,8 +78,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rendimax.app.R
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.cos
+import kotlin.math.sin
 
-// ---------- Paleta Deep-Space Ice Glass (inspirada en Zayon Game Space) ----------
+// ---------- Tema Estacional Modular (fácil de actualizar según la temporada del año) ----------
+enum class AppSeason(val badge: String) {
+    WINTER_HOLIDAY("❄ NAVIDAD & AÑO NUEVO 2027"),
+    STANDARD("GAME SPACE PRO")
+}
+
+val ActiveSeason: AppSeason = AppSeason.WINTER_HOLIDAY
+
+// ---------- Paleta Deep-Space Frost & Holiday Gold ----------
 val BgDark = Color(0xFF060A10)
 val BgHalo = Color(0xFF0E2338)
 val SurfaceCard = Color(0xFF0E1520)
@@ -91,6 +104,9 @@ val OnIce = Color(0xFF05131E)
 
 val IceBlue = Color(0xFF7DD3FC)
 val IceBright = Color(0xFFA5E3FF)
+val HolidayGold = Color(0xFFFCD34D)
+val HolidayCrimson = Color(0xFFFB7185)
+val HolidayFrost = Color(0xFFE0F2FE)
 val AccentCyan = IceBlue
 val AccentBlue = Color(0xFF38BDF8)
 val AccentIndigo = Color(0xFF818CF8)
@@ -116,6 +132,8 @@ val CardBottom = SurfaceCard
 
 val IceButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF56CCF2), Color(0xFF7DD3FC), Color(0xFFA8E4FF)))
 val EmeraldButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF34D399), Color(0xFF6EE7B7)))
+val GoldButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFFCD34D), Color(0xFFFEF08A)))
+val OverdriveButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFCD34D)))
 val PrimaryActionBrush: Brush = IceButtonBrush
 
 private val Scheme = darkColorScheme(
@@ -193,26 +211,133 @@ fun VortexAmbientBackground(modifier: Modifier = Modifier) {
             radius = w * 0.85f,
             center = Offset(w * (0.18f + 0.14f * drift), h * 0.08f)
         )
-        // Halo medio-derecho índigo/violeta
+        // Halo medio-derecho dorado navideño / índigo
+        val midColor = if (ActiveSeason == AppSeason.WINTER_HOLIDAY) HolidayGold else Color(0xFF6366F1)
+        val midAlpha = if (ActiveSeason == AppSeason.WINTER_HOLIDAY) 0.14f else 0.18f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF6366F1).copy(alpha = 0.18f), Color.Transparent),
-                center = Offset(w * (0.88f - 0.10f * drift), h * 0.36f),
-                radius = w * 0.75f
+                colors = listOf(midColor.copy(alpha = midAlpha), Color.Transparent),
+                center = Offset(w * (0.88f - 0.10f * drift), h * 0.34f),
+                radius = w * 0.72f
             ),
-            radius = w * 0.75f,
-            center = Offset(w * (0.88f - 0.10f * drift), h * 0.36f)
+            radius = w * 0.72f,
+            center = Offset(w * (0.88f - 0.10f * drift), h * 0.34f)
         )
-        // Halo inferior esmeralda sutil
+        // Halo inferior esmeralda pino / festivo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF10B981).copy(alpha = 0.12f), Color.Transparent),
+                colors = listOf(Color(0xFF10B981).copy(alpha = 0.13f), Color.Transparent),
                 center = Offset(w * 0.25f, h * (0.86f - 0.06f * drift)),
                 radius = w * 0.65f
             ),
             radius = w * 0.65f,
             center = Offset(w * 0.25f, h * (0.86f - 0.06f * drift))
         )
+    }
+}
+
+private data class SnowParticle(
+    val xSeed: Float,
+    val ySeed: Float,
+    val radiusDp: Float,
+    val speed: Float,
+    val swayAmp: Float,
+    val swayFreq: Float,
+    val phase: Float,
+    val isStar: Boolean,
+    val isGold: Boolean,
+    val alpha: Float
+)
+
+/**
+ * Animación de nieve cristalina y destellos dorados de Año Nuevo sin recomposiciones
+ * (usa `withFrameNanos` directo en fase de dibujo Canvas, 0 lag en gama baja/media).
+ */
+@Composable
+fun SnowfallOverlay(
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (!enabled || ActiveSeason != AppSeason.WINTER_HOLIDAY) return
+
+    val particles = remember {
+        List(40) { i ->
+            val f = (i * 0.6180339f) % 1f
+            val f2 = ((i * 1.3247179f) + 0.17f) % 1f
+            val layer = i % 3
+            SnowParticle(
+                xSeed = f,
+                ySeed = f2,
+                radiusDp = when (layer) {
+                    0 -> 1.6f + (i % 3) * 0.35f
+                    1 -> 2.4f + (i % 3) * 0.5f
+                    else -> 3.6f + (i % 2) * 0.9f
+                },
+                speed = when (layer) {
+                    0 -> 0.022f
+                    1 -> 0.038f
+                    else -> 0.056f
+                },
+                swayAmp = 10f + layer * 8f,
+                swayFreq = 0.7f + (i % 5) * 0.18f,
+                phase = i * 0.9f,
+                isStar = layer == 2 && i % 2 == 0,
+                isGold = i % 7 == 0,
+                alpha = when (layer) {
+                    0 -> 0.22f
+                    1 -> 0.36f
+                    else -> 0.52f
+                }
+            )
+        }
+    }
+
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(enabled) {
+        val startNs = withFrameNanos { it }
+        while (isActive) {
+            val nowNs = withFrameNanos { it }
+            timeSec = (nowNs - startNs) / 1_000_000_000f
+        }
+    }
+
+    Canvas(modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val t = timeSec
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        for (p in particles) {
+            val yFrac = (p.ySeed + t * p.speed) % 1.08f - 0.04f
+            val xBase = p.xSeed * w
+            val x = (xBase + sin((t * p.swayFreq + p.phase).toDouble()).toFloat() * p.swayAmp + w) % w
+            val y = yFrac * h
+            val r = p.radiusDp.dp.toPx()
+            val twinkle = 0.72f + 0.28f * sin((t * 2.2f + p.phase).toDouble()).toFloat()
+            val col = (if (p.isGold) HolidayGold else HolidayFrost).copy(alpha = p.alpha * twinkle)
+
+            if (p.isStar) {
+                // Copo cristalino de 6 puntas
+                val strokeW = (r * 0.28f).coerceAtLeast(1f)
+                val rot = t * 0.45f + p.phase
+                for (k in 0 until 3) {
+                    val ang = rot + k * (Math.PI.toFloat() / 3f)
+                    val dx = cos(ang.toDouble()).toFloat() * r * 1.45f
+                    val dy = sin(ang.toDouble()).toFloat() * r * 1.45f
+                    drawLine(
+                        color = col,
+                        start = Offset(x - dx, y - dy),
+                        end = Offset(x + dx, y + dy),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round
+                    )
+                }
+                drawCircle(color = col.copy(alpha = (p.alpha * 0.45f).coerceAtMost(1f)), radius = r * 1.7f, center = Offset(x, y))
+            } else {
+                drawCircle(color = col.copy(alpha = col.alpha * 0.35f), radius = r * 1.8f, center = Offset(x, y))
+                drawCircle(color = col, radius = r, center = Offset(x, y))
+            }
+        }
     }
 }
 
