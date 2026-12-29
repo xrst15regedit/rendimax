@@ -85,7 +85,7 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
         }
 
         // ===== MÓDULO TEXTURA LIGERA / MODO LIGERO (exacto a las Capturas 1 y 2) =====
-        Panel(accent = IceBlue) {
+        Panel(accent = AccentViolet) {
             SegmentedSelector(
                 options = listOf("Textura (Minecraft)", "Modo Ligero"),
                 selectedIndex = lightModeTab,
@@ -265,30 +265,37 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
         )
         SwitchRow(
             title = "Activar Textura Ligera en tus juegos",
-            desc = "Aplica a Free Fire y juegos marcados. Reinicia el juego tras guardar.",
+            desc = "Usa “Guardar y Reiniciar” para que Android aplique el nuevo escalado al instante.",
             checked = s.textureEnabled,
             onChange = { vm.updateTextureDraft(enabled = it) },
-            tint = AccentGreen
+            tint = AccentEmerald
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = vm::resetTextureLightProfile,
-                modifier = Modifier.weight(0.9f).height(48.dp),
+                modifier = Modifier.weight(0.85f).height(46.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
                 Icon(Icons.Filled.Refresh, null, tint = TextPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.size(4.dp))
-                Text("Restablecer", color = TextPrimary, fontSize = 12.sp)
+                Text("Original", color = TextPrimary, fontSize = 12.sp)
             }
             PrimaryButton(
                 text = "Guardar",
-                height = 48.dp,
-                modifier = Modifier.weight(1.1f),
-                onClick = vm::saveTextureLightProfile
+                height = 46.dp,
+                modifier = Modifier.weight(1f),
+                onClick = { vm.saveTextureLightProfile(restartGame = false) }
             )
         }
+        PrimaryButton(
+            text = "GUARDAR Y REINICIAR JUEGO (EFECTO YA)",
+            height = 48.dp,
+            brush = EmeraldButtonBrush,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { vm.saveTextureLightProfile(restartGame = true) }
+        )
     }
 }
 
@@ -333,8 +340,8 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Aplicar a toda la pantalla (wm size)", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                Text("Apagado = solo a juegos (Game Overlay).", color = TextSecondary, fontSize = 10.5.sp)
+                Text("Resolución global instantánea (wm size)", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Text("Activado = cambia al instante sin cerrar el juego. Apagado = solo por Game Overlay.", color = TextSecondary, fontSize = 10.5.sp)
             }
             Switch(
                 checked = s.globalResolution,
@@ -346,19 +353,28 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
             OutlinedButton(
                 onClick = {
                     vm.updateResolutionDraft(1.0f, false, 0)
-                    vm.applyResolutionAndFps()
+                    vm.applyResolutionAndFps(restartGame = false)
                 },
-                modifier = Modifier.weight(0.9f).height(48.dp),
+                modifier = Modifier.weight(0.85f).height(46.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
                 Text("Restablecer", color = TextPrimary, fontSize = 12.sp)
             }
             PrimaryButton(
-                text = "Guardar",
-                height = 48.dp,
+                text = if (s.globalResolution) "Aplicar ya" else "Guardar",
+                height = 46.dp,
                 modifier = Modifier.weight(1.1f),
-                onClick = vm::applyResolutionAndFps
+                onClick = { vm.applyResolutionAndFps(restartGame = false) }
+            )
+        }
+        if (!s.globalResolution) {
+            PrimaryButton(
+                text = "APLICAR Y REINICIAR JUEGO",
+                height = 46.dp,
+                brush = EmeraldButtonBrush,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { vm.applyResolutionAndFps(restartGame = true) }
             )
         }
     }

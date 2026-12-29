@@ -70,7 +70,7 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
                 "2. Ajustes ▸ Acerca del teléfono: toca 7 veces “Número de compilación”.",
                 "3. Opciones de desarrollador ▸ activa “Depuración inalámbrica” (con Wi-Fi).",
                 "4. Abre Shizuku ▸ “Iniciar mediante depuración inalámbrica” ▸ empareja con el código.",
-                "5. Vuelve a RendiMax y pulsa “Conceder permiso”."
+                "5. Vuelve a VORTEX y pulsa “Permitir”."
             ).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             Text(
                 oemTip(Build.BRAND.ifBlank { Build.MANUFACTURER }),

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayArrow
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TouchApp
+import com.rendimax.app.BuildConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -162,7 +164,7 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         fontWeight = FontWeight.Black,
                         letterSpacing = 2.sp
                     )
-                    PillBadge("v5.0", IceBlue)
+                    PillBadge("v${BuildConfig.VERSION_NAME}", IceBlue)
                 }
                 Text(
                     text = if (d != null) "${d.displayName} · ${d.soc.removePrefix("Qualcomm ")}" else "Detectando equipo…",
@@ -234,14 +236,24 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 onClick = vm::toggleVortexMaster
             )
 
-            // Motores internos integrados (Hibernación Brevent + GPU + Red + fstrim)
-            PrimaryButton(
-                text = "EJECUTAR TURBO SUITE (5 MOTORES)",
-                icon = Icons.Filled.RocketLaunch,
-                height = 46.dp,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = vm::runDeepTurboSuite
-            )
+            // Motores internos integrados (Hibernación Brevent + GPU + Red + fstrim) + Eliminar Lag 1 toque
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                PrimaryButton(
+                    text = "TURBO SUITE",
+                    icon = Icons.Filled.RocketLaunch,
+                    height = 46.dp,
+                    modifier = Modifier.weight(1f),
+                    onClick = vm::runDeepTurboSuite
+                )
+                PrimaryButton(
+                    text = "ANTI-LAG",
+                    icon = Icons.Filled.Bolt,
+                    height = 46.dp,
+                    brush = EmeraldButtonBrush,
+                    modifier = Modifier.weight(0.95f),
+                    onClick = vm::runQuickAntiLag
+                )
+            }
         }
 
         if (s.shizuku != ShizukuStatus.READY) {
@@ -552,8 +564,8 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.CheckCircle, null, tint = AccentGreen, modifier = Modifier.size(16.dp))
                         Text(
-                            if (s.minecraftGraphics) "Modo Minecraft (0.45x) + Rendimiento Fijo"
-                            else "Modo Rendimiento + Limpieza RAM automática",
+                            if (s.minecraftGraphics) "Textura Ligera (${(s.textureLevel.downscale * 100).toInt()}%) + Anti-Lag activo"
+                            else "Modo Rendimiento + Blurs Off + Limpieza RAM",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )

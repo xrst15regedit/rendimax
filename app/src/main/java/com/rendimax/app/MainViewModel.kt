@@ -119,7 +119,7 @@ data class UiState(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ctx = app.applicationContext
-    val shizuku = ShizukuManager(ctx)
+    val shizuku = ShizukuManager.getInstance(ctx)
     private val store = RestoreStore(ctx)
     private val optimizer = Optimizer(ctx, shizuku, store)
     private val turboEngine = SystemTurboEngine(optimizer)
@@ -358,14 +358,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 vortexActive = true,
-                fixedPerfEnabled = true,
                 blursDisabled = true,
                 netRestrictEnabled = true,
                 antiLagEnabled = true,
+                msaa4xEnabled = false,
                 bgLoaded = false
             )
         }
         msg("Turbo Suite ON · ${tr.hibernatedCount} apps hibernadas · +${tr.freedMb} MB RAM ($okCount/${tr.steps.size})")
+    }
+
+    fun runQuickAntiLag() = task("Eliminando lag, caché y procesos pesados…") {
+        val before = DeviceInfoReader.memory(ctx).availMb
+        val steps = optimizer.applyAntiLagTweaks(true)
+        delay(650)
+        val after = DeviceInfoReader.memory(ctx).availMb
+        val freed = (after - before).coerceAtLeast(0L)
+        val okCount = steps.count { it.ok }
+        _state.update {
+            it.copy(
+                antiLagEnabled = true,
+                blursDisabled = true,
+                bgLoaded = false
+            )
+        }
+        msg("Anti-Lag aplicado ($okCount/${steps.size}) · +$freed MB RAM libres")
     }
 
     fun toggleVortexMaster() {
@@ -558,7 +575,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveTextureLightProfile() = task("Guardando Textura Ligera…") {
+    fun saveTextureLightProfile(restartGame: Boolean = false) = task(
+        if (restartGame) "Aplicando textura y reiniciando juego…" else "Guardando Textura Ligera…"
+    ) {
         val s = _state.value
         val pkgs = targetGamePkgs()
         val level = if (s.textureEnabled) s.textureLevel else TextureLevel.ORIGINAL
@@ -566,14 +585,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 minecraftGraphics = s.textureEnabled && level != TextureLevel.ORIGINAL,
-                resolutionScale = level.downscale
+                resolutionScale = level.downscale,
+                msaa4xEnabled = if (level != TextureLevel.ORIGINAL) false else it.msaa4xEnabled
             )
         }
-        msg(
-            if (pkgs.isEmpty()) "Marca Free Fire en Juegos para aplicar"
-            else if (level == TextureLevel.ORIGINAL) "Textura original restaurada en $n juegos"
-            else "Textura ${level.label} (${(level.downscale * 100).toInt()}%) guardada en $n juegos. Reinicia el juego."
-        )
+        if (restartGame && pkgs.isNotEmpty()) {
+            val targetPkg = pkgs.first()
+            optimizer.forceStopGame(targetPkg)
+            delay(450)
+            launchGame(targetPkg)
+            msg("Textura ${level.label} (${(level.downscale * 100).toInt()}%) aplicada y juego reiniciado ✓")
+        } else {
+            msg(
+                if (pkgs.isEmpty()) "Marca Free Fire en Juegos para aplicar"
+                else if (level == TextureLevel.ORIGINAL) "Textura original restaurada en $n juegos"
+                else "Textura ${level.label} (${(level.downscale * 100).toInt()}%) guardada. Pulsa “Guardar y Reiniciar” para verla ya."
+            )
+        }
     }
 
     fun resetTextureLightProfile() = task("Restableciendo textura original…") {
@@ -592,7 +620,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun applyResolutionAndFps() = task("Aplicando resolución y límite de FPS…") {
+    fun applyResolutionAndFps(restartGame: Boolean = false) = task(
+        if (restartGame) "Aplicando resolución y reiniciando juego…" else "Aplicando resolución y límite de FPS…"
+    ) {
         val s = _state.value
         val d = s.device
         val maxHz = (d?.maxRefreshRate ?: 60f)
@@ -606,14 +636,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 nativeH = d.nativeHeight,
                 nativeDpi = d.nativeDensityDpi
             )
-            msg(if (ok) "Resolución global al ${(s.resolutionScale * 100).toInt()}% aplicada" else "No se pudo cambiar wm size")
+            msg(if (ok) "Resolución global al ${(s.resolutionScale * 100).toInt()}% aplicada al instante ✓" else "No se pudo cambiar wm size")
         } else {
             val pkgs = targetGamePkgs()
             val n = optimizer.applyGameGraphicsIntervention(pkgs, s.resolutionScale, s.fpsCap)
             if (pkgs.isEmpty()) {
-                msg("Marca al menos un juego o usa el modo “Toda la pantalla”")
+                msg("Marca al menos un juego o activa “Resolución global instantánea”")
+            } else if (restartGame) {
+                val targetPkg = pkgs.first()
+                optimizer.forceStopGame(targetPkg)
+                delay(450)
+                launchGame(targetPkg)
+                msg("Resolución ${(s.resolutionScale * 100).toInt()}% aplicada y juego reiniciado ✓")
             } else {
-                msg("Resolución ${(s.resolutionScale * 100).toInt()}% y FPS configurados en $n/${pkgs.size} juegos")
+                msg("Resolución ${(s.resolutionScale * 100).toInt()}% configurada en $n/${pkgs.size} juegos")
             }
         }
     }
@@ -735,10 +771,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         task("Iniciando ${game.label} vía VORTEX…") {
             val s = _state.value
             optimizer.setMaxRefresh()
-            optimizer.setFixedPerformance(true)
+            optimizer.setDisableWindowBlurs(true)
+            optimizer.setAggressiveRamPolicy(true)
             optimizer.setWifiLowLatency(true)
             if (s.minecraftGraphics) {
-                optimizer.applyGameGraphicsIntervention(listOf(game.pkg), 0.45f, s.fpsCap)
+                optimizer.applyGameGraphicsIntervention(listOf(game.pkg), s.textureLevel.downscale, s.fpsCap)
             } else {
                 optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
             }
@@ -802,7 +839,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun playWithBoost(game: GameApp) = task("Preparando ${game.label}…") {
         optimizer.setMaxRefresh()
-        optimizer.setFixedPerformance(true)
+        optimizer.setDisableWindowBlurs(true)
+        optimizer.setAggressiveRamPolicy(true)
         optimizer.setWifiLowLatency(true)
         optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
         val apps = optimizer.listBackgroundApps(exclude = setOf(game.pkg))
@@ -826,6 +864,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        shizuku.release()
+        // ShizukuManager es singleton compartido; no desconectar al cerrar la UI.
     }
 }

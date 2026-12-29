@@ -106,8 +106,24 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
         )
 
         if (section == 0) {
+            // Motor Anti-Lag Directo (1 toque — limpia RAM, caché, blurs, logs, fstrim y Wi-Fi)
+            Panel(title = "Eliminar Lag y Tirones (Motor Real)", accent = AccentEmerald) {
+                Text(
+                    "Limpia procesos ocultos, quita blurs de GPU, activa congelador nativo de caché, baja latencia Wi-Fi y optimiza almacenamiento sin frenar tu CPU.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                PrimaryButton(
+                    text = "ELIMINAR LAG AHORA",
+                    icon = Icons.Filled.Bolt,
+                    brush = EmeraldButtonBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = vm::runQuickAntiLag
+                )
+            }
+
             // Perfil de Potencia (Batería / Balance / Máximo)
-            Panel(title = "Perfil de Potencia") {
+            Panel(title = "Perfil de Potencia", accent = IceBlue) {
                 val profiles = QuickPowerProfile.entries
                 SegmentedSelector(
                     options = profiles.map { it.label },
@@ -208,12 +224,12 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     tint = AccentGreen
                 )
                 SwitchRow(
-                    title = "Modo de rendimiento fijo",
-                    desc = "Mantiene frecuencias altas de CPU/GPU",
+                    title = "Modo de rendimiento fijo (Opcional)",
+                    desc = "Fija relojes de CPU/GPU. En algunos Samsung/Snapdragon puede limitar el turbo: déjalo apagado si sientes calor.",
                     checked = s.fixedPerfEnabled,
                     onChange = vm::toggleFixedPerformance,
                     icon = Icons.Filled.Bolt,
-                    tint = IceBlue
+                    tint = AccentAmber
                 )
                 SwitchRow(
                     title = "Desactivar blurs de ventanas",

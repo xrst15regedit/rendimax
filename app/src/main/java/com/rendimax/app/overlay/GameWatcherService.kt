@@ -45,7 +45,7 @@ class GameWatcherService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        shizuku = ShizukuManager(applicationContext)
+        shizuku = ShizukuManager.getInstance(applicationContext)
         store = RestoreStore(applicationContext)
         optimizer = Optimizer(applicationContext, shizuku, store)
         startForegroundNotif()
@@ -85,7 +85,8 @@ class GameWatcherService : Service() {
 
     private suspend fun applyAutoBoostFor(pkg: String) {
         optimizer.setMaxRefresh()
-        optimizer.setFixedPerformance(true)
+        optimizer.setDisableWindowBlurs(true)
+        optimizer.setAggressiveRamPolicy(true)
         optimizer.setWifiLowLatency(true)
         optimizer.setGameMode(pkg, GameMode.PERFORMANCE)
         val apps = optimizer.listBackgroundApps(exclude = setOf(pkg))
@@ -124,7 +125,6 @@ class GameWatcherService : Service() {
     override fun onDestroy() {
         _isRunning.value = false
         scope.cancel()
-        shizuku.release()
         super.onDestroy()
     }
 

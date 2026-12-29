@@ -31,10 +31,11 @@ enum class ShizukuStatus { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, CONNECTING
 const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
 /**
- * Gestiona la vinculación con Shizuku: detecta si está instalado/activo,
- * pide el permiso y conecta el servicio privilegiado que ejecuta comandos.
+ * Singleton de proceso que gestiona la vinculación con Shizuku.
+ * Compartido entre MainViewModel, HudOverlayService y GameWatcherService para evitar
+ * colisiones de UserService o desconexiones silenciosas del HUD en juego.
  */
-class ShizukuManager(private val ctx: Context) : Shell {
+class ShizukuManager private constructor(private val ctx: Context) : Shell {
 
     private val _status = MutableStateFlow(ShizukuStatus.NOT_RUNNING)
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
@@ -45,6 +46,7 @@ class ShizukuManager(private val ctx: Context) : Shell {
         private set
 
     private val service = MutableStateFlow<IShellService?>(null)
+    @Volatile
     private var binding = false
 
     private val permissionRequestCode = 4242
@@ -95,6 +97,11 @@ class ShizukuManager(private val ctx: Context) : Shell {
     }
 
     fun refresh() {
+        val current = service.value
+        if (current != null && !current.asBinder().isBinderAlive) {
+            service.value = null
+            binding = false
+        }
         val newStatus = try {
             when {
                 !Shizuku.pingBinder() ->
@@ -118,6 +125,7 @@ class ShizukuManager(private val ctx: Context) : Shell {
         _status.value = newStatus
     }
 
+    @Synchronized
     private fun bind() {
         if (binding) return
         binding = true
@@ -137,6 +145,11 @@ class ShizukuManager(private val ctx: Context) : Shell {
 
     override suspend fun exec(command: String): ShellResult = withContext(Dispatchers.IO) {
         var s = service.value
+        if (s != null && !s.asBinder().isBinderAlive) {
+            service.value = null
+            binding = false
+            s = null
+        }
         if (s == null) {
             refresh()
             s = withTimeoutOrNull(6000) { service.filterNotNull().first() }
@@ -148,13 +161,35 @@ class ShizukuManager(private val ctx: Context) : Shell {
             if (nl < 0) ShellResult(-1, raw)
             else ShellResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, raw.substring(nl + 1))
         } catch (e: Throwable) {
-            ShellResult(-1, e.message ?: "error")
+            // Si el servicio murió en medio de la llamada, reintentar una vez tras reconectar
+            service.value = null
+            binding = false
+            refresh()
+            val retrySvc = withTimeoutOrNull(4000) { service.filterNotNull().first() }
+                ?: return@withContext ShellResult(-1, e.message ?: "error")
+            try {
+                val raw = retrySvc.exec(command)
+                val nl = raw.indexOf('\n')
+                if (nl < 0) ShellResult(-1, raw)
+                else ShellResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, raw.substring(nl + 1))
+            } catch (e2: Throwable) {
+                ShellResult(-1, e2.message ?: "error")
+            }
         }
     }
 
+    /** Mantenido por compatibilidad; el singleton vive mientras el proceso esté activo. */
     fun release() {
-        Shizuku.removeBinderReceivedListener(binderReceived)
-        Shizuku.removeBinderDeadListener(binderDead)
-        Shizuku.removeRequestPermissionResultListener(permissionListener)
+        // No-op: nunca desconectar el binder compartido mientras HUD o Auto-Boost puedan usarlo.
+    }
+
+    companion object {
+        @Volatile
+        private var INSTANCE: ShizukuManager? = null
+
+        fun getInstance(context: Context): ShizukuManager =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: ShizukuManager(context.applicationContext).also { INSTANCE = it }
+            }
     }
 }

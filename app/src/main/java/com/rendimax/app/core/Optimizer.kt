@@ -21,7 +21,7 @@ enum class GameMode(val cmd: String, val label: String, val desc: String) {
 enum class QuickPowerProfile(val label: String, val desc: String) {
     BATTERY("Batería", "60 Hz, ahorro activo y menor calor"),
     BALANCE("Balance", "Equilibrio fluido para jugar sin calentar"),
-    MAX("Máximo", "FPS estables, rendimiento fijo, cero logs y RAM limpia")
+    MAX("Máximo", "FPS estables, cero blurs, Wi-Fi gaming y RAM limpia sin tirones")
 }
 
 enum class AnimationPreset(val scale: String, val label: String) {
@@ -185,22 +185,32 @@ class Optimizer(
         val batteryTokens = "mode=3,downscaleFactor=0.70,fps=60"
         val overlaySpec = "$perfTokens:$batteryTokens"
 
+        // Evitar que Play Services borre el game_overlay al instante
+        sh("device_config set_sync_disabled_for_tests until_reboot")
+
         var applied = 0
         for (pkg in safePkgs) {
             // 1. Configurar game_overlay (mecanismo oficial de Android 14/15 Game Interventions)
             val r1 = sh("device_config put game_overlay $pkg $overlaySpec")
-            // 2. Aplicar cmd game set con sintaxis exacta Android 14/15
+            // 2. Aplicar cmd game set y fallback cmd game downscale (Samsung One UI 7 / HyperOS / AOSP)
             val fpsFlag = if (fpsCap > 0) " --fps $fpsCap" else ""
             val downFlag = if (clampedScale < 0.99f) " --downscale $downscaleToken" else ""
             val r2 = sh("cmd game set --mode performance$downFlag$fpsFlag --user 0 $pkg")
+            val r2b = if (!r2.ok) sh("cmd game downscale $downscaleToken $pkg") else r2
             // 3. Activar modo performance con orden correcto (--user 0 ANTES del modo)
             val r3 = setGameMode(pkg, GameMode.PERFORMANCE)
-            if (r1.ok || r2.ok || r3) {
+            if (r1.ok || r2.ok || r2b.ok || r3) {
                 store.addToSet(RestoreStore.SET_GAME_OVERLAYS, pkg)
                 applied++
             }
         }
         return applied
+    }
+
+    /** Detiene y relanza un juego para que GameManagerService aplique el nuevo downscale inmediatamente. */
+    suspend fun forceStopGame(pkg: String): Boolean {
+        if (!pkgRegex.matches(pkg)) return false
+        return sh("am force-stop $pkg").ok
     }
 
     /**
@@ -337,7 +347,7 @@ class Optimizer(
 
     /**
      * Aplica el perfil de "Textura Ligera" (Gráficos Minecraft / Bloques) a los juegos seleccionados
-     * vía Android 14/15 Game Overlay + propiedades de filtrado GPU vía Shizuku (100% sin ban).
+     * vía Android 14/15 Game Overlay + optimizaciones reales de GPU (100% sin ban y sin frenar HWUI).
      */
     suspend fun applyTextureLightProfile(
         pkgs: List<String>,
@@ -348,14 +358,11 @@ class Optimizer(
     ): Int {
         val count = applyGameGraphicsIntervention(pkgs, level.downscale, fpsCap)
         if (level != TextureLevel.ORIGINAL) {
-            // Desactivar MSAA para que los píxeles sean nítidos en bloques y ganar máximos FPS
+            // Desactivar MSAA y blurs de ventana para ganar máximos FPS reales sin frenar el compositor
             setForceMsaa(false)
-            if (sharpPixels) {
-                sh("setprop debug.hwui.filter_test_overhead false")
-            }
-            if (steppedLod) {
-                sh("setprop debug.hwui.use_buffer_age false")
-            }
+            setDisableWindowBlurs(true)
+            // Limpiar propiedades legacy que podían ralentizar HWUI
+            sh("setprop debug.hwui.use_buffer_age true")
         }
         return count
     }
@@ -385,16 +392,16 @@ class Optimizer(
         }
     }
 
-    /** Congela procesos en caché y limita procesos ociosos en RAM para dejar memoria libre al juego. */
+    /**
+     * Activa el congelador nativo de procesos en caché (cgroup v2 freezer) sin limitar
+     * `max_cached_processes` a 4 (evita el thrashing/reinicio constante de apps que causaba lag).
+     */
     suspend fun setAggressiveRamPolicy(enable: Boolean): Boolean {
         val a = putSetting("global", "cached_apps_freezer", if (enable) "enabled" else "default")
-        val b = if (enable) {
-            sh("device_config put activity_manager max_cached_processes 4").ok
-        } else {
-            sh("device_config delete activity_manager max_cached_processes").ok
-        }
-        store.setFlag(RestoreStore.FLAG_MAX_CACHED, enable && b)
-        return a || b
+        // Limpiar cualquier límite antiguo max_cached_processes que pudiera estar causando tirones
+        sh("device_config delete activity_manager max_cached_processes")
+        store.setFlag(RestoreStore.FLAG_MAX_CACHED, false)
+        return a
     }
 
     /** Activa o desactiva el modo Wi-Fi de baja latencia para reducir el ping en partidas online. */
@@ -448,8 +455,7 @@ class Optimizer(
                 step("Desactivar ahorro de batería") { setBatterySaver(false) }
                 step("Animaciones ultra rápidas (0.25x)") { setAnimations("0.25") }
                 step("Desactivar blurs de ventanas (más GPU)") { setDisableWindowBlurs(true) }
-                step("Congelar procesos en caché (más RAM)") { setAggressiveRamPolicy(true) }
-                step("Rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+                step("Congelador nativo de caché (cero thrashing)") { setAggressiveRamPolicy(true) }
                 step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
                 step("Modo juego: Rendimiento") { setGamesMode(pkgs, GameMode.PERFORMANCE) > 0 || pkgs.isEmpty() }
                 step("Cerrar apps en segundo plano") {
@@ -464,9 +470,9 @@ class Optimizer(
     }
 
     /**
-     * Tweaks profundos del sistema ("Regedit Anti-Lag"):
-     * desactiva logs internos que consumen CPU, activa Wi-Fi baja latencia, prioriza renderizado GPU
-     * y limpia procesos zombis.
+     * Motor Anti-Lag real: elimina fuentes reales de tirones y lentitud sin activar tweaks
+     * contraproducentes (quita límites agresivos de caché, desactiva blurs/logs, libera RAM,
+     * optimiza Wi-Fi y aplica fstrim).
      */
     suspend fun applyAntiLagTweaks(enable: Boolean): List<StepResult> {
         val steps = mutableListOf<StepResult>()
@@ -475,25 +481,44 @@ class Optimizer(
             steps += StepResult(name, ok)
         }
         if (enable) {
+            step("Limpiar bloqueos de rendimiento antiguos") {
+                sh("device_config delete activity_manager max_cached_processes")
+                sh("setprop debug.hwui.use_buffer_age true")
+                putSetting("global", "cached_apps_freezer", "enabled")
+            }
+            step("Desactivar blurs de ventanas (libera GPU)") { setDisableWindowBlurs(true) }
             step("Wi-Fi Baja Latencia (menos ping)") { setWifiLowLatency(true) }
-            step("Desactivar telemetría de inicio de actividades") {
-                putSetting("global", "activity_starts_logging_enabled", "0")
-            }
-            step("Desactivar estadísticas de Looper en CPU") {
-                sh("cmd looper_stats disable").ok
-            }
-            step("Aceleración de renderizado GPU / HWUI") {
+            step("Desactivar telemetría y estadísticas de CPU") {
+                val a = putSetting("global", "activity_starts_logging_enabled", "0")
+                val b = sh("cmd looper_stats disable").ok
                 putSetting("global", "gpu_debug_layers", "\"\"")
-                sh("setprop debug.hwui.use_buffer_age false").ok
+                a || b
             }
-            step("Purgar procesos en caché y liberar buffers") {
-                sh("am kill-all").ok && trimCaches()
+            step("Cerrar apps pesadas y limpiar caché") {
+                val fg = getForegroundPackage()
+                val apps = listBackgroundApps(exclude = setOfNotNull(fg))
+                killApps(apps.map { it.pkg })
+                trimCaches()
             }
+            step("Optimizar lectura de memoria (fstrim)") { runFstrim() }
         } else {
             step("Restaurar Wi-Fi estándar") { setWifiLowLatency(false) }
             step("Reactivar estadísticas estándar") { sh("cmd looper_stats enable").ok }
         }
         return steps
+    }
+
+    /**
+     * Limpieza profunda de RAM utilizable tanto desde la app como desde el Cyber-HUD en partida.
+     * Devuelve (appsCerradas, mbLiberados).
+     */
+    suspend fun deepCleanRam(excludePkgs: Set<String> = emptySet()): Pair<Int, Long> {
+        val before = DeviceInfoReader.memory(ctx).availMb
+        val apps = listBackgroundApps(exclude = excludePkgs)
+        val killed = killApps(apps.map { it.pkg })
+        delay(600)
+        val after = DeviceInfoReader.memory(ctx).availMb
+        return killed to (after - before).coerceAtLeast(0L)
     }
 
     // ---------- Calibrador Real de Sensibilidad X (Horizontal) e Y (Vertical) ----------
@@ -603,12 +628,22 @@ class Optimizer(
 
     suspend fun listBackgroundApps(exclude: Set<String> = emptySet()): List<BgApp> {
         var r = sh("ps -A -o NAME")
-        val names: List<String> = if (r.ok) r.out.lines().drop(1)
-        else {
-            r = sh("ps -A")
-            r.out.lines().map { it.trim().substringAfterLast(' ') }
+        val rawNames = mutableSetOf<String>()
+        if (r.ok && r.out.isNotBlank()) {
+            r.out.lines().drop(1).forEach { rawNames += it.trim().substringBefore(':') }
         }
-        val running = names.map { it.trim().substringBefore(':') }.filter { it.contains('.') }.toSet()
+        if (rawNames.none { it.contains('.') }) {
+            r = sh("ps -A")
+            r.out.lines().forEach { rawNames += it.trim().substringAfterLast(' ').substringBefore(':') }
+        }
+        if (rawNames.none { it.contains('.') }) {
+            // Fallback para Android 14/15 donde SELinux oculta procesos de ps
+            val d = sh("dumpsys activity lru")
+            Regex("([a-zA-Z0-9_]+\\.[a-zA-Z0-9_.]+)").findAll(d.out).forEach {
+                rawNames += it.groupValues[1]
+            }
+        }
+        val running = rawNames.filter { it.contains('.') }.toSet()
         val pm = ctx.packageManager
         val protectedPkgs = protectedPackages()
         val result = ArrayList<BgApp>()
@@ -772,13 +807,13 @@ class Optimizer(
         }
         step("Tasa de refresco al máximo") { setMaxRefresh() }
         step("Animaciones ${animScale}x") { setAnimations(animScale) }
-        step("Desactivar 4x MSAA (más FPS)") { setForceMsaa(useMsaa) }
+        step("Desactivar 4x MSAA y blurs (más FPS)") { setForceMsaa(useMsaa) && setDisableWindowBlurs(true) }
         if (pkgs.isNotEmpty()) {
             step("Resolución juego ${(resScale * 100).toInt()}% (${tier.label})") {
                 applyGameGraphicsIntervention(pkgs, resScale, 0) > 0
             }
         }
-        step("Modo rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+        step("Congelador nativo de caché") { setAggressiveRamPolicy(true) }
         step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
         step("Liberar RAM y caché") {
             val apps = listBackgroundApps(exclude = pkgs.toSet())
@@ -868,8 +903,7 @@ class Optimizer(
         step("FPS al máximo (${rate.toInt()} Hz)") { setMaxRefresh() }
         step("Animaciones ultra rápidas (0.25x)") { setAnimations("0.25") }
         step("Desactivar blurs de ventana (libera GPU)") { setDisableWindowBlurs(true) }
-        step("Congelador de apps en caché") { setAggressiveRamPolicy(true) }
-        step("Modo rendimiento fijo CPU/GPU") { setFixedPerformance(true) }
+        step("Congelador nativo de caché (cero tirones)") { setAggressiveRamPolicy(true) }
         step("Wi-Fi Baja Latencia") { setWifiLowLatency(true) }
         step("Desactivar ahorro de batería") { setBatterySaver(false) }
         for (g in games) {

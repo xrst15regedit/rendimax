@@ -93,15 +93,18 @@ val IceBlue = Color(0xFF7DD3FC)
 val IceBright = Color(0xFFA5E3FF)
 val AccentCyan = IceBlue
 val AccentBlue = Color(0xFF38BDF8)
+val AccentIndigo = Color(0xFF818CF8)
+val AccentViolet = Color(0xFFA78BFA)
+val AccentEmerald = Color(0xFF34D399)
 val AccentGreen = Color(0xFF22C55E)
 val AccentAmber = Color(0xFFF59E0B)
 val AccentRed = Color(0xFFEF4444)
 
 // Alias para pantallas secundarias
-val Neon = AccentGreen
+val Neon = AccentEmerald
 val Cyan = IceBlue
-val Violet = AccentBlue
-val Pink = IceBlue
+val Violet = AccentViolet
+val Pink = Color(0xFFF472B6)
 val Amber = AccentAmber
 val Warn = AccentAmber
 val Danger = AccentRed
@@ -111,7 +114,8 @@ val BgBottom = BgDark
 val CardTop = SurfaceCard
 val CardBottom = SurfaceCard
 
-val IceButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF72CFFF), Color(0xFFA8E4FF)))
+val IceButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF56CCF2), Color(0xFF7DD3FC), Color(0xFFA8E4FF)))
+val EmeraldButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF34D399), Color(0xFF6EE7B7)))
 val PrimaryActionBrush: Brush = IceButtonBrush
 
 private val Scheme = darkColorScheme(
@@ -166,7 +170,53 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
         )
 }
 
-/** Tarjeta Glass oscura con borde fino azul hielo. */
+/** Fondo cinematográfico animado con halos radiales de iluminación cian, índigo y esmeralda. */
+@Composable
+fun VortexAmbientBackground(modifier: Modifier = Modifier) {
+    val inf = rememberInfiniteTransition(label = "ambientBg")
+    val drift by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "ambientDrift"
+    )
+    Canvas(modifier.fillMaxSize().background(BgDark)) {
+        val w = size.width
+        val h = size.height
+        // Halo superior cian eléctrico
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF0EA5E9).copy(alpha = 0.24f), Color.Transparent),
+                center = Offset(w * (0.18f + 0.14f * drift), h * 0.08f),
+                radius = w * 0.85f
+            ),
+            radius = w * 0.85f,
+            center = Offset(w * (0.18f + 0.14f * drift), h * 0.08f)
+        )
+        // Halo medio-derecho índigo/violeta
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF6366F1).copy(alpha = 0.18f), Color.Transparent),
+                center = Offset(w * (0.88f - 0.10f * drift), h * 0.36f),
+                radius = w * 0.75f
+            ),
+            radius = w * 0.75f,
+            center = Offset(w * (0.88f - 0.10f * drift), h * 0.36f)
+        )
+        // Halo inferior esmeralda sutil
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF10B981).copy(alpha = 0.12f), Color.Transparent),
+                center = Offset(w * 0.25f, h * (0.86f - 0.06f * drift)),
+                radius = w * 0.65f
+            ),
+            radius = w * 0.65f,
+            center = Offset(w * 0.25f, h * (0.86f - 0.06f * drift))
+        )
+    }
+}
+
+/** Tarjeta Glass oscura realista con borde iluminado y brillo especular superior. */
 @Composable
 fun Panel(
     modifier: Modifier = Modifier,
@@ -174,41 +224,77 @@ fun Panel(
     accent: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val borderBrush = if (accent != null) {
-        Brush.linearGradient(listOf(accent.copy(alpha = 0.6f), BorderSubtle))
-    } else {
-        Brush.linearGradient(listOf(BorderGlow.copy(alpha = 0.32f), BorderSubtle.copy(alpha = 0.7f)))
-    }
-    Column(
+    val shape = RoundedCornerShape(22.dp)
+    val glowAccent = accent ?: IceBlue
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            glowAccent.copy(alpha = if (accent != null) 0.72f else 0.42f),
+            BorderSubtle.copy(alpha = 0.85f),
+            glowAccent.copy(alpha = 0.22f)
+        )
+    )
+    Box(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(SurfaceElevated.copy(alpha = 0.85f), SurfaceCard)))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        SurfaceElevated.copy(alpha = 0.92f),
+                        SurfaceCard.copy(alpha = 0.96f),
+                        Color(0xFF0A1019)
+                    )
+                )
+            )
             .border(1.dp, borderBrush, shape)
-            .padding(16.dp)
-            .animateContentSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .animateContentSize()
     ) {
-        if (title != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(width = 3.dp, height = 14.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accent ?: IceBlue)
+        // Sutil iluminación ambiental interna arriba-izquierda
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(glowAccent.copy(alpha = 0.12f), Color.Transparent)
+                    )
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    title.uppercase(),
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp
-                )
+        )
+        // Línea especular metálica en el borde superior
+        Box(
+            Modifier
+                .fillMaxWidth(0.55f)
+                .height(1.dp)
+                .align(Alignment.TopStart)
+                .padding(start = 20.dp)
+                .background(Brush.horizontalGradient(listOf(Color.Transparent, glowAccent.copy(alpha = 0.65f), Color.Transparent)))
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (title != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(width = 3.5.dp, height = 15.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Brush.verticalGradient(listOf(glowAccent, glowAccent.copy(alpha = 0.45f))))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        title.uppercase(),
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.25.sp
+                    )
+                }
             }
+            content()
         }
-        content()
     }
 }
 
@@ -262,10 +348,27 @@ fun PillBadge(text: String, color: Color = IceBlue) {
 @Composable
 fun AppLogo(modifier: Modifier = Modifier) {
     val shape = CircleShape
+    val inf = rememberInfiniteTransition(label = "logoHalo")
+    val glowAlpha by inf.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "logoGlow"
+    )
     Box(
         modifier
             .clip(shape)
-            .border(1.5.dp, Brush.linearGradient(listOf(IceBright, BorderSubtle)), shape)
+            .border(
+                2.dp,
+                Brush.linearGradient(
+                    listOf(
+                        IceBright.copy(alpha = glowAlpha),
+                        AccentIndigo.copy(alpha = glowAlpha),
+                        AccentEmerald.copy(alpha = glowAlpha * 0.8f)
+                    )
+                ),
+                shape
+            )
     ) {
         Image(
             painterResource(R.drawable.ic_launcher_background),
@@ -305,16 +408,17 @@ fun StatusPill(text: String, active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Botón principal estilo Zayon con animación de destello Shimmer y rebote háptico. */
+/** Botón principal estilo Zayon con animación de destello Shimmer, brillo sutil y rebote háptico. */
 @Composable
 fun PrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     height: Dp = 50.dp,
+    brush: Brush = IceButtonBrush,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(15.dp)
     val inf = rememberInfiniteTransition(label = "shimmer")
     val shift by inf.animateFloat(
         initialValue = -300f,
@@ -327,7 +431,8 @@ fun PrimaryButton(
             .bounceClick(onClick = onClick)
             .height(height)
             .clip(shape)
-            .background(IceButtonBrush),
+            .background(brush)
+            .border(1.dp, Color.White.copy(alpha = 0.35f), shape),
         contentAlignment = Alignment.Center
     ) {
         // Destello luminoso animado recorriendo el botón
@@ -336,7 +441,7 @@ fun PrimaryButton(
                 .fillMaxSize()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.32f), Color.Transparent),
+                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.34f), Color.Transparent),
                         start = Offset(shift, 0f),
                         end = Offset(shift + 180f, 120f)
                     )
@@ -347,7 +452,7 @@ fun PrimaryButton(
                 Icon(icon, null, tint = OnIce, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, color = OnIce, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1)
+            Text(text, color = OnIce, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1)
         }
     }
 }
@@ -488,10 +593,13 @@ fun LiveTelemetryChart(
                 if (values.size < 2) return
                 val path = Path()
                 val stepX = w / (values.size - 1).coerceAtLeast(1)
+                var lastX = 0f
+                var lastY = h
                 values.forEachIndexed { idx, v ->
                     val x = idx * stepX
-                    val y = h - (v.coerceIn(0f, 1f) * (h - 8f)) - 4f
+                    val y = h - (v.coerceIn(0f, 1f) * (h - 10f)) - 5f
                     if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    lastX = x; lastY = y
                 }
                 if (fillArea) {
                     val fillPath = Path().apply {
@@ -502,16 +610,25 @@ fun LiveTelemetryChart(
                     }
                     drawPath(
                         path = fillPath,
-                        brush = Brush.verticalGradient(listOf(strokeColor.copy(alpha = 0.24f), Color.Transparent))
+                        brush = Brush.verticalGradient(listOf(strokeColor.copy(alpha = 0.28f), Color.Transparent))
                     )
                 }
+                // Halo suave debajo de la línea
+                drawPath(
+                    path = path,
+                    color = strokeColor.copy(alpha = 0.25f),
+                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
                 drawPath(
                     path = path,
                     color = strokeColor,
                     style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
+                // Punto luminoso en vivo al final de la curva
+                drawCircle(color = strokeColor.copy(alpha = 0.32f), radius = 6.5.dp.toPx(), center = Offset(lastX, lastY))
+                drawCircle(color = Color.White, radius = 3.dp.toPx(), center = Offset(lastX, lastY))
             }
-            drawSeries(ramHistory, AccentGreen, fillArea = false)
+            drawSeries(ramHistory, AccentEmerald, fillArea = false)
             drawSeries(cpuHistory, IceBlue, fillArea = true)
         }
         Row(
@@ -621,16 +738,25 @@ fun VortexMasterButton(
 
 @Composable
 fun SpecTile(label: String, value: String, modifier: Modifier = Modifier, highlight: Color = TextPrimary) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(15.dp)
+    val rim = if (highlight != TextPrimary) highlight.copy(alpha = 0.35f) else BorderSubtle
     Column(
         modifier
             .clip(shape)
-            .background(Color(0xFF0A1019))
-            .border(1.dp, BorderSubtle, shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF101927), Color(0xFF090E16))))
+            .border(1.dp, rim, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(label.uppercase(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (highlight != TextPrimary) highlight else IceBlue.copy(alpha = 0.6f))
+            )
+            Text(label.uppercase(), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = TextSecondary, letterSpacing = 0.8.sp)
+        }
         Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = highlight, maxLines = 1)
     }
 }

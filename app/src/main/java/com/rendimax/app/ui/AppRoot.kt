@@ -127,26 +127,22 @@ fun AppRoot(vm: MainViewModel) {
             }
         }
     ) { pad ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to BgHalo,
-                        0.28f to BgDark,
-                        1.0f to BgDark
-                    )
-                )
-                .padding(pad)
-                .statusBarsPadding()
-        ) {
-            Crossfade(targetState = tab, animationSpec = tween(220), label = "tabAnim") { current ->
-                when (current) {
-                    Tab.Home -> HomeScreen(s, vm) { tab = it }
-                    Tab.System -> SystemResourcesScreen(s, vm)
-                    Tab.Graphics -> GraphicsScreen(s, vm)
-                    Tab.Games -> GamesScreen(s, vm)
-                    Tab.Settings -> SettingsScreen(s, vm)
+        Box(Modifier.fillMaxSize()) {
+            VortexAmbientBackground()
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+                    .statusBarsPadding()
+            ) {
+                Crossfade(targetState = tab, animationSpec = tween(220), label = "tabAnim") { current ->
+                    when (current) {
+                        Tab.Home -> HomeScreen(s, vm) { tab = it }
+                        Tab.System -> SystemResourcesScreen(s, vm)
+                        Tab.Graphics -> GraphicsScreen(s, vm)
+                        Tab.Games -> GamesScreen(s, vm)
+                        Tab.Settings -> SettingsScreen(s, vm)
+                    }
                 }
             }
         }

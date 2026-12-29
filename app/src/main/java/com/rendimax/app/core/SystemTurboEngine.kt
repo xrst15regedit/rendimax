@@ -10,8 +10,8 @@ data class TurboReport(
 
 /**
  * Motor interno de optimización profunda integrado dentro de VORTEX
- * (combina técnicas estilo Brevent + Game Interventions + Red Gamer + fstrim
- * directamente vía Shizuku sin necesidad de instalar apps externas aparte).
+ * (combina técnicas reales estilo Brevent + Game Interventions + Red Gamer + fstrim + Anti-Lag
+ * directamente vía Shizuku sin activar límites contraproducentes que frenen el equipo).
  */
 class SystemTurboEngine(
     private val optimizer: Optimizer
@@ -32,12 +32,12 @@ class SystemTurboEngine(
     }
 
     /**
-     * Ejecuta los 5 motores internos de VORTEX en cadena:
+     * Ejecuta los 5 motores internos de VORTEX en cadena (sin throttling ni thrashing):
      * 1. Hibernador de apps en 2º plano (estilo Brevent)
-     * 2. Motor GPU / Blurs off / Hz Máximos
-     * 3. Motor de Red Baja Latencia (Wi-Fi + bloqueo 2º plano)
-     * 4. Motor de Almacenamiento (fstrim + trim-caches)
-     * 5. Motor Game Mode Performance en juegos seleccionados
+     * 2. Motor GPU: Hz Máximos + Blurs off + Animaciones 0.25x + MSAA off
+     * 3. Motor Anti-Lag: congelador nativo de caché + cero logs de CPU
+     * 4. Motor de Red Baja Latencia (Wi-Fi gaming + bloqueo 2º plano)
+     * 5. Motor Game API + Almacenamiento (fstrim + trim-caches)
      */
     suspend fun runFullTurboSuite(
         games: List<GameApp>,
@@ -59,11 +59,15 @@ class SystemTurboEngine(
             hibernated = hibernateBackgroundApps(pkgs.toSet())
             true
         }
-        step("Motor GPU: Hz máximos y blurs desactivados") {
-            optimizer.setMaxRefresh() && optimizer.setDisableWindowBlurs(true)
+        step("Motor GPU: Hz máximos, blurs off y animaciones 0.25x") {
+            val a = optimizer.setMaxRefresh()
+            val b = optimizer.setDisableWindowBlurs(true)
+            val c = optimizer.setAnimations("0.25")
+            optimizer.setForceMsaa(false)
+            a || b || c
         }
-        step("Motor CPU: rendimiento fijo y procesos en caché = 4") {
-            optimizer.setFixedPerformance(true) || optimizer.setAggressiveRamPolicy(true)
+        step("Motor Anti-Lag: congelador nativo y limpieza de procesos") {
+            optimizer.setAggressiveRamPolicy(true)
         }
         step("Motor Red: Wi-Fi baja latencia y bloqueo datos 2º plano") {
             optimizer.setWifiLowLatency(true) || optimizer.setRestrictBackgroundData(true)
