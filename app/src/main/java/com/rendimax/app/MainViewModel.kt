@@ -66,6 +66,8 @@ data class UiState(
     val device: DeviceProfile? = null,
     val shizuku: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
     val shizukuUid: Int = -1,
+    val backendLabel: String = "Sin backend activo",
+    val dhizukuInstalled: Boolean = false,
     val mem: MemSnapshot = MemSnapshot(),
     val cpu: CpuSnapshot = CpuSnapshot(),
     val cpuHistory: List<Float> = listOf(0.25f, 0.30f, 0.28f),
@@ -81,6 +83,9 @@ data class UiState(
     // Rendimiento
     val vortexActive: Boolean = false,
     val overdriveEnabled: Boolean = false,
+    val coolModeEnabled: Boolean = false,
+    val frozenAppsCount: Int = 0,
+    val appOpsLockedCount: Int = 0,
     val fastChargeEnabled: Boolean = false,
     val batteryLongevityEnabled: Boolean = false,
     val snowEnabled: Boolean = true,
@@ -177,6 +182,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     blursDisabled = store.getFlag(RestoreStore.FLAG_BLURS_OFF),
                     netRestrictEnabled = store.getFlag(RestoreStore.FLAG_NET_RESTRICT),
                     overdriveEnabled = store.getFlag(RestoreStore.FLAG_OVERDRIVE),
+                    coolModeEnabled = store.getFlag(RestoreStore.FLAG_COOL_MODE),
+                    frozenAppsCount = store.getSet(RestoreStore.SET_FROZEN_APPS).size,
+                    appOpsLockedCount = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size,
+                    dhizukuInstalled = shizuku.isDhizukuInstalled(),
+                    backendLabel = shizuku.backendLabel(),
                     fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
                     batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
                     snowEnabled = prefs.getBoolean("holiday_snow", true),
@@ -191,7 +201,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             shizuku.status.collect { st ->
-                _state.update { it.copy(shizuku = st, shizukuUid = shizuku.uid) }
+                _state.update {
+                    it.copy(
+                        shizuku = st,
+                        shizukuUid = shizuku.uid,
+                        dhizukuInstalled = shizuku.isDhizukuInstalled(),
+                        backendLabel = shizuku.backendLabel()
+                    )
+                }
                 if (st == ShizukuStatus.READY) {
                     // Al conectar Shizuku, lee propiedades privilegiadas del hardware para máxima precisión
                     val extra = withContext(Dispatchers.IO) { DeviceInfoReader.readPrivilegedProps(shizuku) }
@@ -457,6 +474,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 overdriveEnabled = enable && okCount > 0,
+                coolModeEnabled = if (enable) false else it.coolModeEnabled,
                 fastChargeEnabled = if (enable) false else it.fastChargeEnabled,
                 batteryLongevityEnabled = if (enable) false else it.batteryLongevityEnabled,
                 blursDisabled = if (enable) true else it.blursDisabled,
@@ -467,6 +485,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (enable) SoundFx.playBoost()
+    }
+
+    fun toggleCoolStableMode(enable: Boolean) = task(
+        if (enable) "Activando Modo Frío Estable (Hail + App Ops)…"
+        else "Desactivando Modo Frío y descongelando apps…"
+    ) {
+        val s = _state.value
+        val games = s.games.filter { it.pkg in s.selectedGames }
+        val steps = optimizer.applyCoolStableMode(enable, games)
+        val okCount = steps.count { it.ok }
+        _state.update {
+            it.copy(
+                coolModeEnabled = enable && okCount > 0,
+                overdriveEnabled = if (enable) false else it.overdriveEnabled,
+                fixedPerfEnabled = if (enable) false else it.fixedPerfEnabled,
+                blursDisabled = if (enable) true else it.blursDisabled,
+                antiLagEnabled = if (enable) true else it.antiLagEnabled,
+                frozenAppsCount = store.getSet(RestoreStore.SET_FROZEN_APPS).size,
+                appOpsLockedCount = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size,
+                bgLoaded = false
+            )
+        }
+        if (enable) {
+            SoundFx.playBoost()
+            msg("❄ Modo Frío ON · ${store.getSet(RestoreStore.SET_FROZEN_APPS).size} apps congeladas · 0 cambio de Hz/DPI")
+        } else {
+            msg("Modo Frío desactivado · apps descongeladas ✓")
+        }
+    }
+
+    fun freezeAppsHailNow() = task("Congelando apps pesadas (Estilo Hail)…") {
+        val count = optimizer.freezeAppsHail(excludePkgs = _state.value.selectedGames)
+        val total = store.getSet(RestoreStore.SET_FROZEN_APPS).size
+        _state.update { it.copy(frozenAppsCount = total, bgLoaded = false) }
+        SoundFx.playBoost()
+        msg(if (count > 0) "🧊 $count apps congeladas ($total en total) · no revivirán en partida" else "No hay más apps pesadas por congelar")
+    }
+
+    fun unfreezeAllHailNow() = task("Descongelando apps suspendidas…") {
+        val count = optimizer.unfreezeAllHail()
+        _state.update { it.copy(frozenAppsCount = 0, coolModeEnabled = false, bgLoaded = false) }
+        SoundFx.playToggle(false)
+        msg(if (count > 0) "✓ $count apps descongeladas y restauradas" else "No había apps congeladas")
+    }
+
+    fun applyAppOpsShieldNow() = task("Aplicando Escudo App Ops (Cero Wakelocks)…") {
+        val count = optimizer.applyAppOpsShield(excludePkgs = _state.value.selectedGames)
+        val total = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size
+        _state.update { it.copy(appOpsLockedCount = total) }
+        SoundFx.playBoost()
+        msg("🛡 App Ops activo en $total apps (WAKE_LOCK y WIFI_SCAN bloqueados)")
+    }
+
+    fun restoreAppOpsShieldNow() = task("Restaurando permisos App Ops…") {
+        val count = optimizer.restoreAppOpsShield()
+        _state.update { it.copy(appOpsLockedCount = 0) }
+        SoundFx.playToggle(false)
+        msg("✓ Permisos App Ops restaurados ($count apps)")
     }
 
     fun toggleFastCharge(enable: Boolean) = task(
@@ -953,6 +1029,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 vortexActive = false,
                 overdriveEnabled = false,
+                coolModeEnabled = false,
+                frozenAppsCount = 0,
+                appOpsLockedCount = 0,
                 fastChargeEnabled = false,
                 batteryLongevityEnabled = false,
                 minecraftGraphics = false,

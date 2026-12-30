@@ -1230,15 +1230,24 @@ class HudOverlayService : Service() {
         val cpu = DeviceInfoReader.cpu()
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val tempC = (bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        val warm = tempC >= 40.0f && tempC < 42.0f
         val hot = tempC >= 42.0f
         val pingStr = if (currentPingMs > 0) "${currentPingMs}ms" else "--"
 
-        miniMonitorView?.text = if (hot) {
-            String.format(Locale.US, "⚡ %d FPS · %s · 🔥%.0f°C", currentFps, pingStr, tempC)
-        } else {
-            String.format(Locale.US, "⚡ %d FPS · %s · %.0f°C", currentFps, pingStr, tempC)
+        miniMonitorView?.text = when {
+            hot -> String.format(Locale.US, "⚡ %d FPS · %s · 🔥%.0f°C", currentFps, pingStr, tempC)
+            warm -> String.format(Locale.US, "⚡ %d FPS · %s · ⚠%.0f°C", currentFps, pingStr, tempC)
+            else -> String.format(Locale.US, "⚡ %d FPS · %s · %.0f°C", currentFps, pingStr, tempC)
         }
-        miniMonitorView?.background = boxBg("#CC081322", if (hot) "#EF4444" else "#38BDF8", 12)
+        miniMonitorView?.background = boxBg(
+            "#CC081322",
+            when {
+                hot -> "#EF4444"
+                warm -> "#F59E0B"
+                else -> "#38BDF8"
+            },
+            12
+        )
 
         if (panelOpen && activeSub == SubPanel.MAIN) {
             headerTitleText?.text = "❄  ${timeFormat.format(Date())}  ✦"

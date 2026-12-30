@@ -48,12 +48,16 @@ class RestoreStore(ctx: Context) {
         p.all.keys.any { it.startsWith("s|") || (it.startsWith("f|") && p.getBoolean(it, false)) } ||
             getSet(SET_GAME_MODES).isNotEmpty() ||
             getSet(SET_GAME_OVERLAYS).isNotEmpty() ||
-            getSet(SET_RESTRICTED).isNotEmpty()
+            getSet(SET_RESTRICTED).isNotEmpty() ||
+            getSet(SET_FROZEN_APPS).isNotEmpty() ||
+            getSet(SET_APPOPS_LOCKED).isNotEmpty()
 
     companion object {
         const val SET_GAME_MODES = "game_modes"
         const val SET_GAME_OVERLAYS = "game_overlays"
         const val SET_RESTRICTED = "restricted_apps"
+        const val SET_FROZEN_APPS = "frozen_apps"
+        const val SET_APPOPS_LOCKED = "appops_locked"
         const val FLAG_FIXED_PERF = "fixed_perf"
         const val FLAG_WM_SIZE = "wm_size"
         const val FLAG_WM_DENSITY = "wm_density"
@@ -70,5 +74,6 @@ class RestoreStore(ctx: Context) {
         const val FLAG_DEVICE_IDLE = "device_idle"
         const val FLAG_ADRENO_CFG = "adreno_cfg"
         const val FLAG_GPU_TEXTURE_LAYER = "gpu_texture_layer"
+        const val FLAG_COOL_MODE = "cool_mode"
     }
 }

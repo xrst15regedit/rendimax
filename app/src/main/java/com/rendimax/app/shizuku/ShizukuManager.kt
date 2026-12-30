@@ -29,6 +29,7 @@ interface Shell {
 enum class ShizukuStatus { NOT_INSTALLED, NOT_RUNNING, NO_PERMISSION, CONNECTING, READY }
 
 const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+const val DHIZUKU_PACKAGE = "com.rosan.dhizuku"
 
 /**
  * Singleton de proceso que gestiona la vinculación con Shizuku.
@@ -94,6 +95,21 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         true
     } catch (_: PackageManager.NameNotFoundException) {
         false
+    }
+
+    fun isDhizukuInstalled(): Boolean = try {
+        ctx.packageManager.getPackageInfo(DHIZUKU_PACKAGE, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    fun backendLabel(): String = when {
+        status.value == ShizukuStatus.READY && uid == 0 -> "Sui / Root (uid 0)"
+        status.value == ShizukuStatus.READY && isDhizukuInstalled() -> "Shizuku ADB + Dhizuku"
+        status.value == ShizukuStatus.READY -> "Shizuku ADB (uid 2000)"
+        isDhizukuInstalled() -> "Dhizuku detectado (inicia Shizuku)"
+        else -> "Sin backend activo"
     }
 
     fun refresh() {

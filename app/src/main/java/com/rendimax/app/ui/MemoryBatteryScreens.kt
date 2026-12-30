@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatterySaver
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -118,6 +120,95 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
         )
 
         if (section == 0) {
+            // MODO FRÍO ESTABLE (Anti-Tirones por Calor — Hail + App Ops sin bajar Hz ni DPI)
+            Panel(
+                title = if (s.coolModeEnabled) "❄ MODO FRÍO ESTABLE · ACTIVO" else "❄ Modo Frío Estable (Anti-Tirones por Calor)",
+                accent = if (s.coolModeEnabled) AccentEmerald else IceBlue
+            ) {
+                Text(
+                    "Ideal si tu celular se calienta y se traba en partida: mantiene el control térmico seguro, congela apps en 2º plano (Hail), bloquea WAKE_LOCK/escaneos (App Ops) y quita blurs SIN bajar tus Hz ni tocar el DPI.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                PrimaryButton(
+                    text = if (s.coolModeEnabled) "DESACTIVAR MODO FRÍO Y DESCONGELAR" else "ACTIVAR MODO FRÍO ANTI-TIRONES",
+                    icon = Icons.Filled.AcUnit,
+                    brush = if (s.coolModeEnabled) EmeraldButtonBrush else FrostCoolBrush,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { vm.toggleCoolStableMode(!s.coolModeEnabled) }
+                )
+            }
+
+            // CONGELADOR REAL ESTILO HAIL + ESCUDO APP OPS
+            Panel(
+                title = "🧊 Congelador Hail & 🛡 Escudo App Ops",
+                accent = AccentViolet
+            ) {
+                Text(
+                    "Suspende apps pesadas para que NO revivan en plena partida (`pm suspend`) y bloquea permisos ocultos (`WAKE_LOCK`, `RUN_IN_BACKGROUND`, `WIFI_SCAN`) que calientan el procesador.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SpecTile(
+                        "Congeladas (Hail)",
+                        "${s.frozenAppsCount} apps",
+                        Modifier.weight(1f),
+                        highlight = if (s.frozenAppsCount > 0) IceBright else TextPrimary
+                    )
+                    SpecTile(
+                        "Escudo App Ops",
+                        "${s.appOpsLockedCount} apps",
+                        Modifier.weight(1f),
+                        highlight = if (s.appOpsLockedCount > 0) AccentEmerald else TextPrimary
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    PrimaryButton(
+                        text = "Congelar Apps",
+                        icon = Icons.Filled.AcUnit,
+                        height = 44.dp,
+                        brush = FrostCoolBrush,
+                        modifier = Modifier.weight(1f),
+                        onClick = vm::freezeAppsHailNow
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            SoundFx.playClick()
+                            vm.unfreezeAllHailNow()
+                        },
+                        modifier = Modifier.height(44.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, IceBlue.copy(alpha = 0.45f))
+                    ) {
+                        Text("Descongelar", color = TextPrimary, fontSize = 12.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    PrimaryButton(
+                        text = "Activar App Ops",
+                        icon = Icons.Filled.Shield,
+                        height = 44.dp,
+                        brush = EmeraldButtonBrush,
+                        modifier = Modifier.weight(1f),
+                        onClick = vm::applyAppOpsShieldNow
+                    )
+                    if (s.appOpsLockedCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                SoundFx.playClick()
+                                vm.restoreAppOpsShieldNow()
+                            },
+                            modifier = Modifier.height(44.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, BorderSubtle)
+                        ) {
+                            Text("Restaurar", color = TextPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             // MODO OVERDRIVE / POTENCIA EXTREMA (Real, con aviso de calor)
             Panel(
                 title = if (s.overdriveEnabled) "🔥 MODO OVERDRIVE · ACTIVO" else "🔥 Modo Overdrive (Potencia Extrema)",
@@ -242,7 +333,10 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     GameMode.entries.forEach { mode ->
                         FilterChip(
                             selected = s.activeGameMode == mode,
-                            onClick = { vm.selectGameMode(mode) },
+                            onClick = {
+                                SoundFx.playClick()
+                                vm.selectGameMode(mode)
+                            },
                             label = { Text(mode.label, fontSize = 12.sp) }
                         )
                     }
@@ -320,7 +414,10 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     DnsPreset.entries.forEach { preset ->
                         FilterChip(
                             selected = s.dnsPreset == preset,
-                            onClick = { vm.selectDns(preset) },
+                            onClick = {
+                                SoundFx.playClick()
+                                vm.selectDns(preset)
+                            },
                             label = { Text(preset.label, fontSize = 12.sp) }
                         )
                     }
@@ -330,22 +427,25 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     AnimationPreset.entries.forEach { preset ->
                         FilterChip(
                             selected = s.animPreset == preset,
-                            onClick = { vm.selectAnimations(preset) },
+                            onClick = {
+                                SoundFx.playClick()
+                                vm.selectAnimations(preset)
+                            },
                             label = { Text(preset.label, fontSize = 12.sp) }
                         )
                     }
                 }
             }
 
-            // Limpiador Profundo de Basura Acumulada
-            Panel(title = "🗑 Limpiador Profundo de Basura", accent = AccentViolet) {
+            // Limpiador Profundo estilo SD Maid SE
+            Panel(title = "🗑 Limpiador Profundo (Estilo SD Maid SE)", accent = AccentViolet) {
                 Text(
-                    "Elimina cachés ocultas del sistema, cachés externas (`Android/data/*/cache` y `code_cache` sin tocar tus datos ni OBB), miniaturas residuales (`.thumbnails`), logs/temporales y compacta el almacenamiento (`fstrim`).",
+                    "Elimina cachés ocultas, cachés externas (`Android/data/*/cache` y `code_cache` sin tocar tus partidas/OBB), miniaturas (`.thumbnails`), logs/restos `.tmp/.bak`, carpetas vacías y ejecuta `fstrim`.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 s.junkReport?.let { jr ->
-                    KeyValue("Última limpieza", "${jr.freedMb} MB recuperados")
+                    KeyValue("Última limpieza", "${jr.freedMb} MB liberados · ${jr.emptyDirsRemoved} carpetas vacías")
                     Text(
                         (if (jr.cachesTrimmed) "✓ Cachés int." else "· Cachés int.") + "  ·  " +
                             (if (jr.externalCachesCleaned) "✓ Cachés ext." else "· Cachés ext.") + "  ·  " +
@@ -357,9 +457,10 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     )
                 }
                 PrimaryButton(
-                    text = "LIMPIAR BASURA ACUMULADA",
+                    text = "LIMPIAR BASURA Y RESTOS (SD MAID)",
                     icon = Icons.Filled.Storage,
                     height = 46.dp,
+                    brush = VioletProBrush,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = vm::cleanSystemJunk
                 )

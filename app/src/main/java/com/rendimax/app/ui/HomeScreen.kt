@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
@@ -66,12 +67,18 @@ import androidx.compose.ui.unit.sp
 import com.rendimax.app.MainViewModel
 import com.rendimax.app.UiState
 import com.rendimax.app.core.GameApp
+import com.rendimax.app.shizuku.DHIZUKU_PACKAGE
 import com.rendimax.app.shizuku.SHIZUKU_PACKAGE
 import com.rendimax.app.shizuku.ShizukuStatus
 import java.util.Locale
 
 fun openShizuku(ctx: Context) {
     val launch = ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+    if (launch != null) ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+fun openDhizuku(ctx: Context) {
+    val launch = ctx.packageManager.getLaunchIntentForPackage(DHIZUKU_PACKAGE)
     if (launch != null) ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
@@ -94,8 +101,8 @@ fun ShizukuCard(s: UiState, vm: MainViewModel) {
     val ctx = LocalContext.current
     val (title, body, color) = when (s.shizuku) {
         ShizukuStatus.READY -> Triple(
-            "Shizuku Conectado",
-            "Privilegios " + (if (s.shizukuUid == 0) "Root" else "ADB / Shell") + " activos",
+            s.backendLabel,
+            "Motor privilegiado activo · Hail, App Ops, SD Maid y GPU listos",
             AccentGreen
         )
         ShizukuStatus.CONNECTING -> Triple("Conectando…", "Enlazando con el servicio Shizuku", IceBlue)
@@ -298,6 +305,17 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     onClick = vm::runQuickAntiLag
                 )
             }
+
+            // Botón MODO FRÍO ESTABLE (Anti-Tirones por Calor — Hail + App Ops sin bajar Hz)
+            PrimaryButton(
+                text = if (s.coolModeEnabled) "❄ MODO FRÍO ACTIVO (${s.frozenAppsCount} CONGELADAS)"
+                else "❄ MODO FRÍO ESTABLE (ANTI-TIRONES)",
+                icon = Icons.Filled.AcUnit,
+                height = 46.dp,
+                brush = if (s.coolModeEnabled) EmeraldButtonBrush else FrostCoolBrush,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { vm.toggleCoolStableMode(!s.coolModeEnabled) }
+            )
 
             // Botón MODO OVERDRIVE (Potencia Extrema real — desbloquea límite térmico + CPU/GPU)
             PrimaryButton(

@@ -133,6 +133,8 @@ val CardTop = SurfaceCard
 val CardBottom = SurfaceCard
 
 val IceButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF56CCF2), Color(0xFF7DD3FC), Color(0xFFA8E4FF)))
+val FrostCoolBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFF67E8F9)))
+val VioletProBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF6366F1), Color(0xFF8B5CF6), Color(0xFFC084FC)))
 val EmeraldButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF34D399), Color(0xFF6EE7B7)))
 val GoldButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFFCD34D), Color(0xFFFEF08A)))
 val OverdriveButtonBrush: Brush = Brush.horizontalGradient(listOf(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFCD34D)))

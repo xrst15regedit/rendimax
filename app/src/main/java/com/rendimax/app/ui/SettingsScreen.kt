@@ -53,6 +53,28 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
 
         ShizukuCard(s, vm)
 
+        Panel(title = "Backend de Privilegios (Shizuku / Sui / Dhizuku)", accent = IceBlue) {
+            KeyValue("Motor activo", s.backendLabel)
+            KeyValue("UID actual", if (s.shizukuUid >= 0) "${s.shizukuUid}" else "No conectado")
+            KeyValue("Dhizuku instalado", if (s.dhizukuInstalled) "Detectado ✓" else "No instalado (opcional)")
+            Text(
+                "VORTEX detecta automáticamente Shizuku (ADB sin root), Sui (Root uid 0) y Dhizuku. Con Shizuku activo ya funcionan Hail, App Ops, SD Maid SE, Texturas 3D y Sensibilidad HUD.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            if (s.dhizukuInstalled) {
+                OutlinedButton(
+                    onClick = {
+                        SoundFx.playClick()
+                        openDhizuku(ctx)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Abrir Dhizuku", color = TextPrimary)
+                }
+            }
+        }
+
         Panel(title = "Efectos Visuales y Sonido", accent = HolidayGold) {
             SwitchRow(
                 title = "❄ Efecto visual de nieve",
@@ -76,9 +98,12 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
                     "controlador gráfico, calibración de sensibilidad X/Y, animaciones, rendimiento fijo y modos de juego.",
                 style = MaterialTheme.typography.bodySmall
             )
-            Button(onClick = vm::restoreAll, modifier = Modifier.fillMaxWidth()) {
-                Text("Restaurar todos los ajustes originales")
-            }
+            PrimaryButton(
+                text = "Restaurar todos los ajustes originales",
+                brush = GoldButtonBrush,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = vm::restoreAll
+            )
         }
 
         Panel(title = "Cómo vincular Shizuku (sin root)") {

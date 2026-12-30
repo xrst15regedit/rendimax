@@ -94,7 +94,9 @@ data class JunkCleanReport(
     val cachesTrimmed: Boolean,
     val externalCachesCleaned: Boolean,
     val thumbnailsCleaned: Boolean,
-    val fstrimOk: Boolean
+    val fstrimOk: Boolean,
+    val emptyDirsRemoved: Int = 0,
+    val corpseLogsCleaned: Boolean = false
 )
 
 data class BoostReport(
@@ -836,17 +838,20 @@ class Optimizer(
     }
 
     /**
-     * Limpiador profundo de basura acumulada en almacenamiento:
-     * cachés internas, cachés externas de apps (Android/data/<pkg>/cache y code_cache sin tocar files/obb),
-     * miniaturas (.thumbnails), archivos .tmp/.log, logcat -c y compactación sm fstrim.
+     * Limpiador profundo de basura estilo SD Maid SE:
+     * cachés internas, cachés externas (Android/data/<pkg>/cache y code_cache sin tocar files/obb),
+     * miniaturas (.thumbnails), archivos residuales (.tmp/.log/.bak), carpetas vacías y fstrim.
      */
     suspend fun cleanSystemJunk(): JunkCleanReport {
         val beforeFree = StatFs(Environment.getDataDirectory().path).availableBytes
         val c1 = trimCaches()
         val extRes = sh("rm -rf /sdcard/Android/data/*/cache/* /sdcard/Android/data/*/code_cache/*")
         val c2 = extRes.ok && !extRes.out.contains("Permission denied", ignoreCase = true)
-        val thRes = sh("rm -rf /sdcard/DCIM/.thumbnails/* /sdcard/Pictures/.thumbnails/* /sdcard/Movies/.thumbnails/* /data/local/tmp/*.tmp /data/local/tmp/*.log /sdcard/*.tmp /sdcard/*.log && logcat -c")
+        val thRes = sh("rm -rf /sdcard/DCIM/.thumbnails/* /sdcard/Pictures/.thumbnails/* /sdcard/Movies/.thumbnails/* /data/local/tmp/*.tmp /data/local/tmp/*.log /sdcard/*.tmp /sdcard/*.log /sdcard/*.bak && logcat -c")
         val c3 = thRes.ok
+        val corpseRes = sh("rm -rf /sdcard/Android/data/*/files/*.log /sdcard/Android/data/*/files/*.tmp /sdcard/MIUI/debug_log/* /sdcard/ramdump/* 2>/dev/null; true")
+        val emptyCountRes = sh("c=0; for d in /sdcard/Download /sdcard/Pictures /sdcard/Documents; do if [ -d \"\$d\" ]; then n=\$(find \"\$d\" -mindepth 1 -maxdepth 3 -type d -empty 2>/dev/null | wc -l); c=\$((c + n)); find \"\$d\" -mindepth 1 -maxdepth 3 -type d -empty -delete 2>/dev/null; fi; done; echo \$c")
+        val emptyRemoved = emptyCountRes.out.trim().lines().lastOrNull()?.trim()?.toIntOrNull() ?: 0
         val c4 = runFstrim()
         delay(600)
         val afterFree = StatFs(Environment.getDataDirectory().path).availableBytes
@@ -856,8 +861,126 @@ class Optimizer(
             cachesTrimmed = c1,
             externalCachesCleaned = c2,
             thumbnailsCleaned = c3,
-            fstrimOk = c4
+            fstrimOk = c4,
+            emptyDirsRemoved = emptyRemoved,
+            corpseLogsCleaned = corpseRes.ok
         )
+    }
+
+    // ---------- #1 Congelador Real estilo Hail (pm suspend / unsuspend) ----------
+
+    suspend fun freezeAppsHail(excludePkgs: Set<String> = emptySet()): Int {
+        val apps = listBackgroundApps(exclude = excludePkgs)
+        val safePkgs = apps.map { it.pkg }.filter { pkgRegex.matches(it) }
+        if (safePkgs.isEmpty()) return 0
+        var frozen = 0
+        safePkgs.chunked(20).forEach { chunk ->
+            val cmd = chunk.joinToString("; ") { "pm suspend --user 0 $it && am force-stop --user 0 $it" }
+            val r = sh(cmd)
+            if (r.ok || r.out.contains("suspended", ignoreCase = true)) {
+                chunk.forEach {
+                    store.addToSet(RestoreStore.SET_FROZEN_APPS, it)
+                    frozen++
+                }
+            }
+        }
+        return frozen
+    }
+
+    suspend fun unfreezeAllHail(): Int {
+        val frozen = store.getSet(RestoreStore.SET_FROZEN_APPS).filter { pkgRegex.matches(it) }
+        if (frozen.isEmpty()) return 0
+        frozen.chunked(20).forEach { chunk ->
+            sh(chunk.joinToString("; ") { "pm unsuspend --user 0 $it" })
+        }
+        store.clearSet(RestoreStore.SET_FROZEN_APPS)
+        return frozen.size
+    }
+
+    // ---------- #2 Escudo App Ops (bloquea WAKE_LOCK, RUN_IN_BACKGROUND y WIFI_SCAN) ----------
+
+    suspend fun applyAppOpsShield(excludePkgs: Set<String> = emptySet()): Int {
+        val apps = listBackgroundApps(exclude = excludePkgs)
+        val safePkgs = apps.map { it.pkg }.filter { pkgRegex.matches(it) }
+        putSetting("global", "wifi_scan_always_enabled", "0")
+        putSetting("global", "ble_scan_always_enabled", "0")
+        if (safePkgs.isEmpty()) return 0
+        safePkgs.chunked(15).forEach { chunk ->
+            val cmd = chunk.joinToString("; ") { pkg ->
+                "cmd appops set $pkg WAKE_LOCK ignore; cmd appops set $pkg RUN_IN_BACKGROUND ignore; cmd appops set $pkg RUN_ANY_IN_BACKGROUND ignore; cmd appops set $pkg WIFI_SCAN ignore"
+            }
+            sh(cmd)
+            chunk.forEach { store.addToSet(RestoreStore.SET_APPOPS_LOCKED, it) }
+        }
+        return safePkgs.size
+    }
+
+    suspend fun restoreAppOpsShield(): Int {
+        val locked = store.getSet(RestoreStore.SET_APPOPS_LOCKED).filter { pkgRegex.matches(it) }
+        putSetting("global", "wifi_scan_always_enabled", "1")
+        putSetting("global", "ble_scan_always_enabled", "1")
+        if (locked.isEmpty()) return 0
+        locked.chunked(15).forEach { chunk ->
+            val cmd = chunk.joinToString("; ") { pkg ->
+                "cmd appops set $pkg WAKE_LOCK default; cmd appops set $pkg RUN_IN_BACKGROUND default; cmd appops set $pkg RUN_ANY_IN_BACKGROUND default; cmd appops set $pkg WIFI_SCAN default"
+            }
+            sh(cmd)
+        }
+        store.clearSet(RestoreStore.SET_APPOPS_LOCKED)
+        return locked.size
+    }
+
+    /**
+     * MODO FRÍO ESTABLE (Anti-Tirones por Calor — SIN tocar Hz ni DPI):
+     * Pensado para gama media / media-alta que se calienta y se congela en partida.
+     * - Restaura el control térmico seguro (`cmd thermalservice reset`, apaga Overdrive).
+     * - Congela apps de fondo estilo Hail (`pm suspend`) para que no revivan.
+     * - Activa Escudo App Ops (`WAKE_LOCK`, `RUN_IN_BACKGROUND`, `WIFI_SCAN` bloqueados).
+     * - Apaga blurs, MSAA 4x y sincronización en 2º plano; mantiene tus Hz y DPI intactos.
+     */
+    suspend fun applyCoolStableMode(enable: Boolean, games: List<GameApp>): List<StepResult> {
+        val steps = mutableListOf<StepResult>()
+        suspend fun step(name: String, block: suspend () -> Boolean) {
+            val ok = try { block() } catch (_: Exception) { false }
+            steps += StepResult(name, ok)
+        }
+        val pkgs = games.map { it.pkg }.toSet()
+        if (enable) {
+            step("Control térmico seguro (evita congelones por calor)") {
+                val r = sh("cmd thermalservice reset").ok
+                store.setFlag(RestoreStore.FLAG_OVERDRIVE, false)
+                setFixedPerformance(false)
+                r
+            }
+            step("Congelador Hail: suspender apps pesadas en 2º plano") {
+                freezeAppsHail(excludePkgs = pkgs) >= 0
+            }
+            step("Escudo App Ops: bloquear WAKE_LOCK y escaneos ocultos") {
+                applyAppOpsShield(excludePkgs = pkgs) >= 0
+            }
+            step("Bajar carga GPU y red (Blurs OFF, MSAA OFF, Sync OFF, Wi-Fi Gaming)") {
+                sh("cmd content set-master-sync-automatically false")
+                val a = setDisableWindowBlurs(true)
+                setForceMsaa(false)
+                val b = setAggressiveRamPolicy(true)
+                val c = setWifiLowLatency(true)
+                a || b || c
+            }
+            if (pkgs.isNotEmpty()) {
+                step("Modo Rendimiento estable en tus juegos") {
+                    setGamesMode(pkgs.toList(), GameMode.PERFORMANCE) > 0
+                }
+            }
+            store.setFlag(RestoreStore.FLAG_COOL_MODE, true)
+        } else {
+            step("Descongelar apps suspendidas (Hail)") { unfreezeAllHail() >= 0 }
+            step("Restaurar permisos App Ops y sincronización") {
+                restoreAppOpsShield()
+                sh("cmd content set-master-sync-automatically true").ok
+            }
+            store.setFlag(RestoreStore.FLAG_COOL_MODE, false)
+        }
+        return steps
     }
 
     // ---------- Calibrador Real de Sensibilidad X (Horizontal) e Y (Vertical) ----------
@@ -1395,6 +1518,14 @@ class Optimizer(
             n++
         }
         store.clearSet(RestoreStore.SET_RESTRICTED)
+
+        n += unfreezeAllHail()
+        n += restoreAppOpsShield()
+        if (store.getFlag(RestoreStore.FLAG_COOL_MODE)) {
+            sh("cmd content set-master-sync-automatically true")
+            store.setFlag(RestoreStore.FLAG_COOL_MODE, false)
+            n++
+        }
         return n
     }
 }
