@@ -247,28 +247,15 @@ class Optimizer(
         nativeDpi: Int,
         alignMultiple: Int = 4
     ): Boolean {
+        // REGLA DURA: aqui NUNCA se toca `wm density` (DPI del usuario). Solo `wm size`.
         if (scale >= 0.99f) {
             val a = sh("wm size reset").ok
-            val settingsPrefs = ctx.getSharedPreferences("settings", 0)
-            val keepManualDpi = settingsPrefs.getBoolean("sens_active", false) &&
-                settingsPrefs.getBoolean("sens_dpi", false)
-            val b = if (keepManualDpi) {
-                val targetDp = settingsPrefs.getInt("manual_dp", 450).coerceIn(280, 960)
-                val (physW, _, _) = readPhysicalDisplayMetrics() ?: Triple(nativeW, nativeH, nativeDpi)
-                val manualDpi = ((minOf(physW, nativeW) * 160f) / targetDp).roundToInt().coerceIn(180, 640)
-                sh("wm density $manualDpi").ok
-            } else {
-                val r = sh("wm density reset").ok
-                if (r) store.setFlag(RestoreStore.FLAG_WM_DENSITY, false)
-                r
-            }
             if (a) store.setFlag(RestoreStore.FLAG_WM_SIZE, false)
-            return a && b
+            return a
         }
         val phys = readPhysicalDisplayMetrics()
         val physW = phys?.first ?: nativeW
         val physH = phys?.second ?: nativeH
-        val physDpi = phys?.third ?: nativeDpi
         val s = scale.coerceIn(0.45f, 1.0f)
         val minDim = minOf(physW, physH).coerceAtLeast(480)
         val safeS = maxOf(s, 480f / minDim)
@@ -276,17 +263,58 @@ class Optimizer(
         val w = (((physW * safeS).roundToInt() / step) * step).coerceAtLeast(step)
         val exactRatio = w.toFloat() / physW.toFloat()
         val h = (((physH * exactRatio).roundToInt() / step) * step).coerceAtLeast(step)
-        val dpi = (physDpi * exactRatio).roundToInt().coerceAtLeast(140)
         val okSize = sh("wm size ${w}x${h}").ok
-        if (!okSize) return false
-        val okDpi = sh("wm density $dpi").ok
-        if (!okDpi) {
-            sh("wm size reset")
-            return false
+        if (okSize) store.setFlag(RestoreStore.FLAG_WM_SIZE, true)
+        return okSize
+    }
+
+    // ---------- Capa GPU real de texturas 3D (OpenGL ES + Vulkan) ----------
+
+    fun pickTexturePkg(pkgs: List<String>): String? =
+        pkgs.firstOrNull { it == "com.dts.freefireth" }
+            ?: pkgs.firstOrNull { it == "com.dts.freefiremax" }
+            ?: pkgs.firstOrNull()
+
+    /**
+     * Inyecta la capa Khronos de VORTEX en el juego (sin tocar archivos del juego, sin root,
+     * sin cambiar resolucion ni DPI). El nombre del .so codifica nivel/nitidez/escalonado.
+     */
+    suspend fun applyGpuTextureLayer(pkg: String, level: TextureLevel, sharp: Boolean, stepped: Boolean): Boolean {
+        if (!pkgRegex.matches(pkg)) return false
+        if (level == TextureLevel.ORIGINAL) return clearGpuTextureLayer()
+        val n = when (level) {
+            TextureLevel.LIGHT -> 1
+            TextureLevel.RETRO -> 2
+            TextureLevel.BLOCKS -> 3
+            else -> 4
         }
-        store.setFlag(RestoreStore.FLAG_WM_SIZE, true)
-        store.setFlag(RestoreStore.FLAG_WM_DENSITY, true)
-        return true
+        val tag = "l${n}_s${if (sharp) 1 else 0}_d${if (stepped) 1 else 0}"
+        val so = "libVkLayer_vortex_$tag.so"
+        val vk = "VK_LAYER_VORTEX_$tag"
+        val a = sh("am set-debug-app --persistent $pkg").ok
+        val cmds = listOf(
+            "settings put global enable_gpu_debug_layers 1",
+            "settings put global gpu_debug_app $pkg",
+            "settings put global gpu_debug_layer_app ${ctx.packageName}",
+            "settings put global gpu_debug_layers_gles $so",
+            "settings put global gpu_debug_layers $vk"
+        )
+        var ok = a
+        for (c in cmds) ok = sh(c).ok && ok
+        store.setFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER, true)
+        return ok
+    }
+
+    suspend fun clearGpuTextureLayer(force: Boolean = false): Boolean {
+        if (!force && !store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER)) return true
+        sh("am clear-debug-app")
+        val r = sh(
+            "settings delete global enable_gpu_debug_layers; settings delete global gpu_debug_app; " +
+                "settings delete global gpu_debug_layer_app; settings delete global gpu_debug_layers_gles; " +
+                "settings delete global gpu_debug_layers"
+        )
+        store.setFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER, false)
+        return r.ok
     }
 
     /**
@@ -413,50 +441,20 @@ class Optimizer(
         applyLiveBuffer: Boolean = false,
         isRoot: Boolean = false
     ): Int {
-        val effectiveScale = if (level == TextureLevel.ORIGINAL) 1.0f
-        else (level.downscale * (if (steppedLod) 0.94f else 1.0f)).coerceIn(0.45f, 1.0f)
-
-        val count = applyGameGraphicsIntervention(pkgs, effectiveScale, fpsCap)
-
-        if (level != TextureLevel.ORIGINAL) {
-            putSetting("secure", "game_auto_temperature_control", "0")
-            setForceMsaa(false)
-            if (sharpPixels) {
-                sh("setprop debug.egl.force_msaa 0; setprop debug.hwui.force_msaa false")
-            }
-            setDisableWindowBlurs(true)
-            sh("setprop debug.hwui.use_buffer_age true")
-
-            if (isRoot) {
-                val maxTex = when (level) {
-                    TextureLevel.LIGHT -> 512
-                    TextureLevel.RETRO -> 256
-                    TextureLevel.BLOCKS -> 64
-                    TextureLevel.EXTREME -> 32
-                    else -> 4096
-                }
-                val cfg = "0x0=0x8675309\ntextureMaxDimension=$maxTex\nmaxAnisotropy=1\n"
-                val cfgRes = sh("mkdir -p /data/vendor/gpu && printf '$cfg' > /data/vendor/gpu/esx_config.txt && printf '$cfg' > /data/vendor/gpu/qgl_config.txt && chmod 644 /data/vendor/gpu/esx_config.txt /data/vendor/gpu/qgl_config.txt")
-                if (cfgRes.ok) store.setFlag(RestoreStore.FLAG_ADRENO_CFG, true)
-            }
-        } else if (store.getFlag(RestoreStore.FLAG_ADRENO_CFG) && isRoot) {
-            if (sh("rm -f /data/vendor/gpu/esx_config.txt /data/vendor/gpu/qgl_config.txt").ok) {
-                store.setFlag(RestoreStore.FLAG_ADRENO_CFG, false)
-            }
+        // Sin wm size, sin wm density, sin downscale: solo texturas 3D con mipmaps cambian.
+        val safe = pkgs.filter { pkgRegex.matches(it) }
+        if (level == TextureLevel.ORIGINAL) {
+            clearGpuTextureLayer(force = true)
+            return safe.size
         }
-
-        if (applyLiveBuffer) {
-            applyGlobalScreenResolution(
-                scale = effectiveScale,
-                nativeW = nativeW,
-                nativeH = nativeH,
-                nativeDpi = nativeDpi,
-                alignMultiple = if (sharpPixels) 8 else 4
-            )
-        }
-        return count
+        putSetting("secure", "game_auto_temperature_control", "0")
+        setForceMsaa(false)
+        setDisableWindowBlurs(true)
+        for (p in safe) setGameMode(p, GameMode.PERFORMANCE)
+        if (fpsCap > 0 && safe.isNotEmpty()) applyGameGraphicsIntervention(safe, 1.0f, fpsCap)
+        val target = pickTexturePkg(safe) ?: return 0
+        return if (applyGpuTextureLayer(target, level, sharpPixels, steppedLod)) safe.size else 0
     }
-
     /** Desactiva desenfoques (blurs) de ventanas del sistema para liberar GPU en One UI / HyperOS. */
     suspend fun setDisableWindowBlurs(disable: Boolean): Boolean {
         val ok = putSetting("global", "disable_window_blurs", if (disable) "1" else "0")
@@ -581,7 +579,7 @@ class Optimizer(
             step("Desactivar telemetría y estadísticas de CPU") {
                 val a = putSetting("global", "activity_starts_logging_enabled", "0")
                 val b = sh("cmd looper_stats disable").ok
-                putSetting("global", "gpu_debug_layers", "\"\"")
+                if (!store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER)) putSetting("global", "gpu_debug_layers", "\"\"")
                 a || b
             }
             step("Cerrar apps pesadas y limpiar caché") {
@@ -1236,8 +1234,8 @@ class Optimizer(
         if (dns != DnsPreset.AUTO) step("DNS Privado (${dns.label})") { setPrivateDns(dns) }
         if (pkgs.isNotEmpty()) {
             if (minecraftGraphics) {
-                step("Modo Gráficos Minecraft (0.45x Ultra FPS)") {
-                    applyGameGraphicsIntervention(pkgs, 0.45f, 0) > 0
+                step("Gráficos Minecraft 3D (capa GPU real)") {
+                    pickTexturePkg(pkgs)?.let { applyGpuTextureLayer(it, TextureLevel.BLOCKS, true, true) } ?: false
                 }
             } else {
                 step("Modo de juego ${gameMode.label} (${pkgs.size} juegos)") {
@@ -1293,7 +1291,7 @@ class Optimizer(
 
     // ---------- Restaurar todo a fábrica ----------
 
-    suspend fun restoreAll(): Int {
+    suspend fun restoreAll(keepDpi: Boolean = false): Int {
         var n = 0
         for ((ns, key, orig) in store.allSettings()) {
             val r = if (orig == null) sh("settings delete $ns $key") else sh("settings put $ns $key $orig")
@@ -1311,7 +1309,7 @@ class Optimizer(
             store.setFlag(RestoreStore.FLAG_WM_SIZE, false)
             n++
         }
-        if (store.getFlag(RestoreStore.FLAG_WM_DENSITY)) {
+        if (!keepDpi && store.getFlag(RestoreStore.FLAG_WM_DENSITY)) {
             sh("wm density reset")
             store.setFlag(RestoreStore.FLAG_WM_DENSITY, false)
             n++
@@ -1361,6 +1359,10 @@ class Optimizer(
         if (store.getFlag(RestoreStore.FLAG_DEVICE_IDLE)) {
             sh("dumpsys deviceidle unforce")
             store.setFlag(RestoreStore.FLAG_DEVICE_IDLE, false)
+            n++
+        }
+        if (!keepDpi && store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER)) {
+            clearGpuTextureLayer()
             n++
         }
         if (store.getFlag(RestoreStore.FLAG_ADRENO_CFG)) {

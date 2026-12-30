@@ -13,7 +13,21 @@ class ShellService() : IShellService.Stub() {
     @Suppress("unused")
     constructor(context: Context) : this()
 
+    private val touchEngine = TouchAmplifierEngine()
+
+    override fun configureTouchAmplifier(
+        enabled: Boolean, areaMode: Int, sensX: Float, sensY: Float, accel: Boolean,
+        focusCx: Int, focusCy: Int, focusR: Int, screenW: Int, screenH: Int
+    ) {
+        touchEngine.configure(enabled, areaMode, sensX, sensY, accel, focusCx, focusCy, focusR, screenW, screenH)
+    }
+
+    override fun setTouchAmplifierPaused(paused: Boolean) {
+        touchEngine.setPaused(paused)
+    }
+
     override fun destroy() {
+        touchEngine.stop()
         exitProcess(0)
     }
 

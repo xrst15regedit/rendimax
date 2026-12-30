@@ -145,6 +145,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
+        SoundFx.init(ctx)
         SoundFx.enabled = prefs.getBoolean("ui_sounds", true)
         optimizer.logger = { line ->
             _state.update { it.copy(log = (it.log + line).takeLast(140)) }
@@ -180,7 +181,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
                     snowEnabled = prefs.getBoolean("holiday_snow", true),
                     soundEnabled = prefs.getBoolean("ui_sounds", true),
-                    globalResolution = prefs.getBoolean("global_res_enabled", false)
+                    globalResolution = false,
+                    textureEnabled = prefs.getBoolean("texture_layer_enabled", false),
+                    textureLevel = runCatching { TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }.getOrDefault(TextureLevel.BLOCKS),
+                    sharpPixels = prefs.getBoolean("texture_sharp", true),
+                    steppedLod = prefs.getBoolean("texture_stepped", false)
                 )
             }
         }
@@ -552,19 +557,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleMinecraftGraphics(enable: Boolean) = task(
-        if (enable) "Activando Gráficos Minecraft…" else "Restaurando resolución…"
+        if (enable) "Activando Gráficos Minecraft…" else "Restaurando texturas…"
     ) {
         val pkgs = targetGamePkgs()
-        if (pkgs.isEmpty()) {
-            _state.update { it.copy(minecraftGraphics = enable, resolutionScale = if (enable) 0.45f else 1.0f) }
-            return@task
-        }
-        val scale = if (enable) 0.45f else 1.0f
-        val n = optimizer.applyGameGraphicsIntervention(pkgs, scale, _state.value.fpsCap)
-        _state.update { it.copy(minecraftGraphics = enable && n > 0, resolutionScale = scale) }
+        val s = _state.value
+        val level = if (enable) (if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel) else TextureLevel.ORIGINAL
+        optimizer.applyTextureLightProfile(pkgs, level, s.sharpPixels, s.steppedLod, s.fpsCap)
+        prefs.edit().putBoolean("texture_layer_enabled", enable).putString("texture_level", level.name.takeIf { enable } ?: s.textureLevel.name).apply()
+        _state.update { it.copy(minecraftGraphics = enable, textureEnabled = enable, textureLevel = if (enable) level else it.textureLevel) }
     }
 
-    // ---------- Rendimiento ----------
+        // ---------- Rendimiento ----------
 
     fun fullBoost() = task("Activando máximo rendimiento…") {
         val s = _state.value
@@ -700,83 +703,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveTextureLightProfile(restartGame: Boolean = false) = task(
-        if (restartGame) "Aplicando textura y abriendo juego…" else "Guardando Textura Ligera…"
+        if (restartGame) "Aplicando textura y abriendo juego…" else "Guardando Textura…"
     ) {
         val s = _state.value
-        val d = s.device
         val pkgs = targetGamePkgs()
         val level = if (s.textureEnabled) s.textureLevel else TextureLevel.ORIGINAL
-        val effectiveScale = if (level == TextureLevel.ORIGINAL) 1.0f
-        else (level.downscale * (if (s.steppedLod) 0.94f else 1.0f)).coerceIn(0.45f, 1.0f)
-
-        prefs.edit()
-            .putBoolean("per_game_scale_enabled", effectiveScale < 0.99f)
-            .putFloat("per_game_scale_value", effectiveScale)
-            .putBoolean("per_game_sharp", s.sharpPixels)
-            .apply()
 
         val n = optimizer.applyTextureLightProfile(
             pkgs = pkgs,
             level = level,
             sharpPixels = s.sharpPixels,
             steppedLod = s.steppedLod,
-            fpsCap = s.fpsCap,
-            nativeW = d?.nativeWidth ?: 1080,
-            nativeH = d?.nativeHeight ?: 2400,
-            nativeDpi = d?.nativeDensityDpi ?: 420,
-            applyLiveBuffer = restartGame && effectiveScale < 0.99f,
-            isRoot = s.shizukuUid == 0
+            fpsCap = s.fpsCap
         )
+        val layerActive = level != TextureLevel.ORIGINAL && n > 0
+        prefs.edit()
+            .putBoolean("texture_layer_enabled", layerActive)
+            .putString("texture_level", s.textureLevel.name)
+            .putBoolean("texture_sharp", s.sharpPixels)
+            .putBoolean("texture_stepped", s.steppedLod)
+            .putBoolean("per_game_scale_enabled", false)
+            .apply()
 
-        if (effectiveScale < 0.99f && !GameWatcherService.isRunning.value) {
+        if (layerActive && !GameWatcherService.isRunning.value) {
             GameWatcherService.start(ctx)
-        } else if (effectiveScale >= 0.99f) {
-            optimizer.applyGlobalScreenResolution(
-                scale = 1.0f,
-                nativeW = d?.nativeWidth ?: 1080,
-                nativeH = d?.nativeHeight ?: 2400,
-                nativeDpi = d?.nativeDensityDpi ?: 420
-            )
         }
-
         _state.update {
             it.copy(
-                minecraftGraphics = s.textureEnabled && level != TextureLevel.ORIGINAL,
-                resolutionScale = effectiveScale,
-                msaa4xEnabled = if (level != TextureLevel.ORIGINAL) false else it.msaa4xEnabled
+                minecraftGraphics = layerActive,
+                msaa4xEnabled = if (layerActive) false else it.msaa4xEnabled
             )
         }
         SoundFx.playBoost()
         if (restartGame && pkgs.isNotEmpty()) {
-            val targetPkg = pkgs.first()
+            val targetPkg = optimizer.pickTexturePkg(pkgs) ?: pkgs.first()
             optimizer.forceStopGame(targetPkg)
-            delay(400)
+            delay(450)
             launchGame(targetPkg)
-            msg("Textura ${level.label} (${(effectiveScale * 100).toInt()}%) activa en partida ✓")
+            msg("Textura ${level.label} activa en partida (DPI intacto) ✓")
         } else {
             msg(
                 if (pkgs.isEmpty()) "Marca Free Fire en Juegos para aplicar"
-                else if (level == TextureLevel.ORIGINAL) "Textura original restaurada ($n juegos)"
-                else "Textura ${level.label} (${(effectiveScale * 100).toInt()}%) lista · Auto-escala activa"
+                else if (level == TextureLevel.ORIGINAL) "Textura original restaurada"
+                else "Textura ${level.label} lista · reinicia el juego para verla"
             )
         }
     }
 
-    fun resetTextureLightProfile() = task("Restableciendo textura original…") {
-        val d = _state.value.device
+        fun resetTextureLightProfile() = task("Restableciendo textura original…") {
         val pkgs = targetGamePkgs()
-        prefs.edit().putBoolean("per_game_scale_enabled", false).apply()
+        prefs.edit().putBoolean("texture_layer_enabled", false).putBoolean("per_game_scale_enabled", false).apply()
         optimizer.applyTextureLightProfile(
             pkgs = pkgs,
             level = TextureLevel.ORIGINAL,
             sharpPixels = false,
             steppedLod = false,
-            fpsCap = 0,
-            nativeW = d?.nativeWidth ?: 1080,
-            nativeH = d?.nativeHeight ?: 2400,
-            nativeDpi = d?.nativeDensityDpi ?: 420,
-            applyLiveBuffer = true,
-            isRoot = _state.value.shizukuUid == 0
+            fpsCap = 0
         )
         _state.update {
             it.copy(
@@ -785,14 +767,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 texturePreset = TexturePreset.SOFT,
                 sharpPixels = false,
                 steppedLod = false,
-                minecraftGraphics = false,
-                resolutionScale = 1.0f
+                minecraftGraphics = false
             )
         }
-        msg("Textura y pantalla nativa 100% restauradas ✓")
+        msg("Textura original restaurada ✓ (reinicia el juego)")
     }
 
-    fun applyResolutionAndFps(restartGame: Boolean = false) = task(
+        fun applyResolutionAndFps(restartGame: Boolean = false) = task(
         if (restartGame) "Aplicando resolución y reiniciando juego…" else "Aplicando resolución y límite de FPS…"
     ) {
         val s = _state.value
@@ -800,37 +781,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val maxHz = (d?.maxRefreshRate ?: 60f)
         val targetHz = if (s.fpsCap > 0) s.fpsCap.toFloat().coerceAtMost(maxHz) else maxHz
         optimizer.setRefreshRate(targetHz, targetHz)
+        prefs.edit().putBoolean("global_res_enabled", false).apply()
 
-        prefs.edit()
-            .putBoolean("global_res_enabled", s.globalResolution && s.resolutionScale < 0.99f)
-            .apply()
-
-        if (s.globalResolution && d != null) {
-            val ok = optimizer.applyGlobalScreenResolution(
-                scale = s.resolutionScale,
-                nativeW = d.nativeWidth,
-                nativeH = d.nativeHeight,
-                nativeDpi = d.nativeDensityDpi
-            )
-            msg(if (ok) "Resolución global al ${(s.resolutionScale * 100).toInt()}% aplicada al instante ✓" else "No se pudo cambiar wm size")
+        // Resolución solo interna del juego (game_overlay): nunca wm size ni wm density.
+        val pkgs = targetGamePkgs()
+        val n = optimizer.applyGameGraphicsIntervention(pkgs, s.resolutionScale, s.fpsCap)
+        if (pkgs.isEmpty()) {
+            msg("Marca al menos un juego para aplicar la resolución")
+        } else if (restartGame) {
+            val targetPkg = pkgs.first()
+            optimizer.forceStopGame(targetPkg)
+            delay(450)
+            launchGame(targetPkg)
+            msg("Resolución ${(s.resolutionScale * 100).toInt()}% aplicada y juego reiniciado ✓")
         } else {
-            val pkgs = targetGamePkgs()
-            val n = optimizer.applyGameGraphicsIntervention(pkgs, s.resolutionScale, s.fpsCap)
-            if (pkgs.isEmpty()) {
-                msg("Marca al menos un juego o activa “Resolución global instantánea”")
-            } else if (restartGame) {
-                val targetPkg = pkgs.first()
-                optimizer.forceStopGame(targetPkg)
-                delay(450)
-                launchGame(targetPkg)
-                msg("Resolución ${(s.resolutionScale * 100).toInt()}% aplicada y juego reiniciado ✓")
-            } else {
-                msg("Resolución ${(s.resolutionScale * 100).toInt()}% configurada en $n/${pkgs.size} juegos")
-            }
+            msg("Resolución ${(s.resolutionScale * 100).toInt()}% configurada en $n/${pkgs.size} juegos · DPI intacto")
         }
     }
 
-    fun updateSaturationDraft(value: Float) {
+        fun updateSaturationDraft(value: Float) {
         _state.update { it.copy(saturation = value) }
     }
 
@@ -951,7 +920,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             optimizer.setAggressiveRamPolicy(true)
             optimizer.setWifiLowLatency(true)
             if (s.minecraftGraphics) {
-                optimizer.applyGameGraphicsIntervention(listOf(game.pkg), s.textureLevel.downscale, s.fpsCap)
+                optimizer.applyGpuTextureLayer(game.pkg, if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
             } else {
                 optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
             }

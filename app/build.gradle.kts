@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "com.rendimax.app"
+    ndkVersion = "27.0.12077973"
     compileSdk = 35
 
     defaultConfig {
@@ -13,8 +14,10 @@ android {
         // Android 14 (API 34) o superior. Android 13 o menor no puede instalar la app.
         minSdk = 34
         targetSdk = 35
-        versionCode = 16
-        versionName = "11.0.0"
+        versionCode = 17
+        versionName = "12.0.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
     }
 
     buildTypes {
@@ -35,6 +38,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures {
         compose = true
         aidl = true
@@ -43,6 +48,7 @@ android {
 }
 
 dependencies {
+    compileOnly(project(":hidden-api-stub"))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
@@ -63,3 +69,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+

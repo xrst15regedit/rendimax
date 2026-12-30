@@ -12,5 +12,8 @@
 *.jks
 *.keystore
 app/build/
+hidden-api-stub/build/
 *.log
 dist/
+
+*.docx

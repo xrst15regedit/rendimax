@@ -178,6 +178,22 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         }
     }
 
+    /** Configura el amplificador tactil (corre dentro del proceso Shizuku). */
+    suspend fun configureTouch(
+        enabled: Boolean, areaMode: Int, sensX: Float, sensY: Float, accel: Boolean,
+        cx: Int, cy: Int, r: Int, w: Int, h: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val s = service.value ?: return@withContext false
+            s.configureTouchAmplifier(enabled, areaMode, sensX, sensY, accel, cx, cy, r, w, h)
+            true
+        } catch (_: Throwable) { false }
+    }
+
+    suspend fun setTouchPaused(paused: Boolean) = withContext(Dispatchers.IO) {
+        try { service.value?.setTouchAmplifierPaused(paused) } catch (_: Throwable) {}
+    }
+
     /** Mantenido por compatibilidad; el singleton vive mientras el proceso esté activo. */
     fun release() {
         // No-op: nunca desconectar el binder compartido mientras HUD o Auto-Boost puedan usarlo.

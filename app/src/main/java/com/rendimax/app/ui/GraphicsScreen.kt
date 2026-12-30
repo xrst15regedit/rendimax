@@ -265,7 +265,7 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
         )
         SwitchRow(
             title = "Activar Textura Ligera en tus juegos",
-            desc = "Activa escalado dinámico real de búfer en juego (compatible con Samsung One UI). Tu pantalla vuelve a 1080p automáticamente al salir del juego.",
+            desc = "Texturas 3D reales estilo Minecraft/Retro. HUD y botones quedan nítidos. 0% cambio de DPI ni resolución. Reinicia el juego al cambiar el nivel.",
             checked = s.textureEnabled,
             onChange = { vm.updateTextureDraft(enabled = it) },
             tint = AccentEmerald
@@ -334,20 +334,6 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
             onSelect = { idx -> vm.updateResolutionDraft(s.resolutionScale, s.globalResolution, fpsOptions[idx].first) }
         )
 
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Resolución global instantánea (wm size)", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                Text("Activado = cambia al instante sin cerrar el juego. Apagado = solo por Game Overlay.", color = TextSecondary, fontSize = 10.5.sp)
-            }
-            Switch(
-                checked = s.globalResolution,
-                onCheckedChange = { vm.updateResolutionDraft(s.resolutionScale, it, s.fpsCap) }
-            )
-        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
@@ -368,7 +354,7 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
                 onClick = { vm.applyResolutionAndFps(restartGame = false) }
             )
         }
-        if (!s.globalResolution) {
+        if (true) {
             PrimaryButton(
                 text = "APLICAR Y REINICIAR JUEGO",
                 height = 46.dp,

@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "RendiMax"
-include(":app")
+include(":app", ":hidden-api-stub")

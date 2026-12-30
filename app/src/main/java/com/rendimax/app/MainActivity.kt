@@ -14,6 +14,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.rendimax.app.ui.SoundFx.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             RendiMaxTheme {

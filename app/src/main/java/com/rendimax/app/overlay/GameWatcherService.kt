@@ -94,26 +94,6 @@ class GameWatcherService : Service() {
                 val fg = optimizer.getForegroundPackage() ?: continue
                 if (fg in watched) {
                     missCount = 0
-                    val wantScale = prefs.getBoolean("per_game_scale_enabled", false)
-                    val scaleVal = prefs.getFloat("per_game_scale_value", 1.0f)
-                    val sharp = prefs.getBoolean("per_game_sharp", true)
-                    if (wantScale && scaleVal < 0.99f && !perGameScaleApplied) {
-                        scaleMutex.withLock {
-                            if (powerManager?.isInteractive != false && !perGameScaleApplied) {
-                                val dev = DeviceInfoReader.read(applicationContext)
-                                if (optimizer.applyGlobalScreenResolution(
-                                        scale = scaleVal,
-                                        nativeW = dev.nativeWidth,
-                                        nativeH = dev.nativeHeight,
-                                        nativeDpi = dev.nativeDensityDpi,
-                                        alignMultiple = if (sharp) 8 else 4
-                                    )
-                                ) {
-                                    perGameScaleApplied = true
-                                }
-                            }
-                        }
-                    }
                     if (activeGamePkg != fg) {
                         activeGamePkg = fg
                         applyAutoBoostFor(fg)
@@ -160,6 +140,7 @@ class GameWatcherService : Service() {
         optimizer.setAggressiveRamPolicy(true)
         optimizer.setWifiLowLatency(true)
         optimizer.setGameMode(pkg, GameMode.PERFORMANCE)
+        reapplyTextureLayer(pkg)
         val apps = optimizer.listBackgroundApps(exclude = setOf(pkg))
         optimizer.killApps(apps.map { it.pkg })
         if (!Settings.canDrawOverlays(this)) {
@@ -171,11 +152,19 @@ class GameWatcherService : Service() {
         }
     }
 
+    private suspend fun reapplyTextureLayer(pkg: String) {
+        val prefs = getSharedPreferences("settings", 0)
+        if (!prefs.getBoolean("texture_layer_enabled", false)) return
+        val level = runCatching { com.rendimax.app.core.TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }
+            .getOrDefault(com.rendimax.app.core.TextureLevel.BLOCKS)
+        optimizer.applyGpuTextureLayer(pkg, level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false))
+    }
+
     private suspend fun restoreAfterGame() {
         if (HudOverlayService.isRunning.value) {
             HudOverlayService.stop(this)
         }
-        optimizer.restoreAll()
+        optimizer.restoreAll(keepDpi = true)
     }
 
     private fun startForegroundNotif() {
@@ -204,10 +193,9 @@ class GameWatcherService : Service() {
             if (!prefs.getBoolean("global_res_enabled", false)) {
                 cleanupScope.launch {
                     withTimeoutOrNull(3000L) {
-                        val r = shizuku.exec("wm size reset; wm density reset")
+                        val r = shizuku.exec("wm size reset")
                         if (r.ok) {
                             store.setFlag(RestoreStore.FLAG_WM_SIZE, false)
-                            store.setFlag(RestoreStore.FLAG_WM_DENSITY, false)
                         }
                     }
                 }

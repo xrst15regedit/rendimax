@@ -69,5 +69,6 @@ class RestoreStore(ctx: Context) {
         const val FLAG_BATTERY_LONGEVITY = "battery_longevity"
         const val FLAG_DEVICE_IDLE = "device_idle"
         const val FLAG_ADRENO_CFG = "adreno_cfg"
+        const val FLAG_GPU_TEXTURE_LAYER = "gpu_texture_layer"
     }
 }

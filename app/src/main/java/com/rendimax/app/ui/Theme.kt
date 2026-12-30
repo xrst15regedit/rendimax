@@ -165,7 +165,7 @@ fun RendiMaxTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = Scheme, content = content)
 }
 
-fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+fun Modifier.bounceClick(enabled: Boolean = true, playSound: Boolean = true, onClick: () -> Unit): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
     val pressed by interaction.collectIsPressedAsState()
@@ -185,6 +185,7 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
             enabled = enabled,
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (playSound) SoundFx.playClick()
                 onClick()
             }
         )
@@ -547,7 +548,6 @@ fun PrimaryButton(
     Box(
         modifier
             .bounceClick {
-                SoundFx.playClick()
                 onClick()
             }
             .height(height)
@@ -913,7 +913,7 @@ fun VortexMasterButton(
     Row(
         modifier
             .fillMaxWidth()
-            .bounceClick(enabled = !busy) {
+            .bounceClick(enabled = !busy, playSound = false) {
                 SoundFx.playBoost()
                 onClick()
             }
@@ -1127,8 +1127,7 @@ fun SegmentedSelector(options: List<String>, selectedIndex: Int, onSelect: (Int)
             Box(
                 Modifier
                     .weight(1f)
-                    .bounceClick {
-                        if (!selected) SoundFx.playClick()
+                    .bounceClick(playSound = !selected) {
                         onSelect(i)
                     }
                     .clip(RoundedCornerShape(9.dp))

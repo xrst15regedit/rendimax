@@ -122,11 +122,24 @@ class HudOverlayService : Service() {
     )
 
     // Estado Sensibilidad (0.50 .. 2.00)
-    private var sensEnabled = true
-    private var touchAccel = true
+    private var sensEnabled = false
+    private var touchAccel = false
     private var sensAreaIdx = 1 // 0=Izq, 1=Todo, 2=Der, 3=Enfoque
-    private var hudSensX = 1.20f
-    private var hudSensY = 1.70f
+    private var hudSensX = 1.00f
+    private var hudSensY = 1.00f
+
+    // Zona de enfoque + pantalla
+    private var focusCx = 0
+    private var focusCy = 0
+    private var focusR = 0
+    private var screenW = 0
+    private var screenH = 0
+    private var ringView: FocusZoneRingView? = null
+    private var ringLp: WindowManager.LayoutParams? = null
+    private var editBar: View? = null
+    private var focusEditing = false
+    private var gameInFg = false
+    private var fgTick = 0
 
     // Toggles y estado en vivo
     private var dndActive = false
@@ -189,6 +202,9 @@ class HudOverlayService : Service() {
         optimizer = Optimizer(applicationContext, shizuku, RestoreStore(applicationContext))
         audioManager = getSystemService(AudioManager::class.java)
         wm = getSystemService(WindowManager::class.java)
+        SoundFx.init(this)
+        loadSensPrefs()
+        computeScreen()
         maxDeviceHz = DeviceInfoReader.maxRefreshRate(this).roundToInt().coerceAtLeast(60)
         scope.launch {
             val dev = DeviceInfoReader.read(this@HudOverlayService)
@@ -200,6 +216,9 @@ class HudOverlayService : Service() {
         startInForeground()
         attachTriggerWindow()
         syncMiniMonitor()
+        syncFocusRing()
+        pushTouchConfig()
+        refreshGameForeground()
         running = true
         _isRunning.value = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
@@ -374,6 +393,8 @@ class HudOverlayService : Service() {
     private fun openMainPanel() {
         if (panelOpen) return
         panelOpen = true
+        pauseTouch(true)
+        syncFocusRing()
         triggerView?.visibility = View.GONE
         activeSub = SubPanel.MAIN
 
@@ -464,6 +485,8 @@ class HudOverlayService : Service() {
 
     private fun closeMainPanel() {
         panelOpen = false
+        if (!focusEditing) pauseTouch(!gameInFg)
+        syncFocusRing()
         panelContainer?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         panelContainer = null
         triggerView?.visibility = View.VISIBLE
@@ -800,7 +823,6 @@ class HudOverlayService : Service() {
     }
 
     private fun buildSensitivitySubPanel(sub: LinearLayout) {
-        // Layout de 2 columnas anchas (Izquierda: Toggles + Botones CANCELAR/GUARDAR | Derecha: Sliders Y y X con −/+ hexagonales)
         val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
         val left = LinearLayout(this).apply {
@@ -830,7 +852,7 @@ class HudOverlayService : Service() {
                     background = boxBg(if (state) "#7DD3FC" else "#152336", "#7DD3FC", 6)
                     setPadding(dp(7), dp(3), dp(7), dp(3))
                 })
-                setOnClickListener { onTap() }
+                setOnClickListener { SoundFx.playToggle(!state); onTap() }
             }
         }
 
@@ -841,13 +863,39 @@ class HudOverlayService : Service() {
             touchAccel = !touchAccel; openSubPanel(SubPanel.SENSITIVITY)
         })
 
-        // Botones CANCELAR / GUARDAR (exactos a Captura 1)
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+        // Selector de área: Izq. | Todo | Der. | Enfoque
+        val areaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(4)) }
+        listOf("Izq.", "Todo", "Der.", "Enfoque").forEachIndexed { idx, name ->
+            val sel = sensAreaIdx == idx
+            areaRow.addView(TextView(this).apply {
+                text = name; gravity = Gravity.CENTER
+                setTextColor(if (sel) Color.parseColor("#05131E") else Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.DEFAULT_BOLD
+                background = boxBg(if (sel) "#7DD3FC" else "#0D1A2B", if (sel) "#E0F2FE" else "#23364F", 8)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener {
+                    SoundFx.playClick()
+                    sensAreaIdx = idx
+                    openSubPanel(SubPanel.SENSITIVITY)
+                }
+            })
+        }
+        left.addView(areaRow)
+        left.addView(TextView(this).apply {
+            text = "ÁREA ${listOf("IZQ.", "TODO", "DER.", "ENFOQUE")[sensAreaIdx]} · Y ${"%.2f".format(Locale.US, hudSensY)} · X ${"%.2f".format(Locale.US, hudSensX)}"
+            setTextColor(Color.parseColor("#7DD3FC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(6))
+        })
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
         btnRow.addView(TextView(this).apply {
             text = "CANCELAR"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
             background = boxBg("#0C1624", "#64748B", 8); setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4) }
             setOnClickListener {
+                SoundFx.playClick()
+                loadSensPrefs()
                 sub.visibility = View.GONE; mainContent?.visibility = View.VISIBLE; activeSub = SubPanel.MAIN
             }
         })
@@ -856,25 +904,23 @@ class HudOverlayService : Service() {
             background = boxBg("#7DD3FC", "#A5E3FF", 8); setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4) }
             setOnClickListener {
+                SoundFx.playBoost()
+                saveSensPrefs()
+                computeScreen()
                 scope.launch {
                     if (!ensureShizukuReady()) return@launch
-                    if (sensEnabled) {
-                        val avg = ((hudSensX * 0.45f + hudSensY * 0.55f) * 100).roundToInt()
-                        val ptr = (((avg - 100) / 100f) * 7f).roundToInt().coerceIn(-7, 7)
-                        val lp = (400 - ((hudSensY * 100 - 100) * 2f).roundToInt()).coerceIn(150, 500)
-                        val acc = if (touchAccel) "1" else "0"
-                        shizuku.exec("settings put system pointer_speed $ptr; settings put secure long_press_timeout $lp; settings put system touch_sensitivity_mode $acc")
-                        showHudFeedback("Sensibilidad Y:${"%.2f".format(hudSensY)} X:${"%.2f".format(hudSensX)} guardada ✓")
-                    } else {
-                        shizuku.exec("settings put system pointer_speed 0; settings put secure long_press_timeout 400")
-                        showHudFeedback("Sensibilidad restablecida")
-                    }
+                    pushTouchConfig()
+        refreshGameForeground()
+                    handler.post { syncFocusRing() }
+                    showHudFeedback(
+                        if (sensEnabled) "Sensibilidad Y:${"%.2f".format(Locale.US, hudSensY)} X:${"%.2f".format(Locale.US, hudSensX)} activa en juego ✓"
+                        else "Sensibilidad desactivada"
+                    )
                 }
             }
         })
         left.addView(btnRow)
 
-        // Derecha: Sensibilidad Y y Sensibilidad X con botones hexagonales − / + (exacto a Captura 1!)
         val right = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { leftMargin = dp(8) }
@@ -902,13 +948,14 @@ class HudOverlayService : Service() {
             val minus = HexIconView(this, "−", false).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
                 setOnClickListener {
-                    val nv = (getVal() - 0.05f).coerceIn(0.50f, 2.00f)
+                    SoundFx.playClick()
+                    val nv = (getVal() - 0.05f).coerceIn(0.50f, 2.50f)
                     setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
                     seek.progress = ((nv - 0.50f) * 100).roundToInt()
                 }
             }
             seek = SeekBar(this).apply {
-                max = 150; progress = ((getVal() - 0.50f) * 100).roundToInt().coerceIn(0, 150)
+                max = 200; progress = ((getVal() - 0.50f) * 100).roundToInt().coerceIn(0, 200)
                 progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
                 thumbTintList = ColorStateList.valueOf(Color.WHITE)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -926,7 +973,8 @@ class HudOverlayService : Service() {
             val plus = HexIconView(this, "+", false).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
                 setOnClickListener {
-                    val nv = (getVal() + 0.05f).coerceIn(0.50f, 2.00f)
+                    SoundFx.playClick()
+                    val nv = (getVal() + 0.05f).coerceIn(0.50f, 2.50f)
                     setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
                     seek.progress = ((nv - 0.50f) * 100).roundToInt()
                 }
@@ -938,11 +986,22 @@ class HudOverlayService : Service() {
 
         right.addView(makeAxisRow("Y", "Sensibilidad Y", { hudSensY }, { hudSensY = it }))
         right.addView(makeAxisRow("X", "Sensibilidad X", { hudSensX }, { hudSensX = it }))
+        right.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg("#0D1A2B", "#3E7CA6", 10)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            addView(TextView(context).apply { text = "◎  Zona de enfoque  ›"; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f); typeface = Typeface.DEFAULT_BOLD })
+            addView(TextView(context).apply { text = "Ajusta posición y tamaño del círculo"; setTextColor(Color.parseColor("#8EA4BC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f) })
+            setOnClickListener {
+                SoundFx.playClick()
+                sensAreaIdx = 3
+                startFocusEdit()
+            }
+        })
 
         cols.addView(left); cols.addView(right)
         sub.addView(cols)
     }
-
     private fun buildCrosshairSubPanel(sub: LinearLayout) {
         val statusBtn = TextView(this).apply {
             text = if (crosshairEnabled) "Activar Crosshair: ON" else "Activar Crosshair: OFF"
@@ -1007,54 +1066,84 @@ class HudOverlayService : Service() {
     }
 
     private fun buildResolutionSubPanel(sub: LinearLayout) {
-        // Fila 1: Resolución Instantánea en Vivo (wm size — funciona AL INSTANTE sin cerrar el juego)
+        val prefs = getSharedPreferences("settings", 0)
+        var lvName = prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS"
+        if (lvName == "ORIGINAL" && prefs.getBoolean("texture_layer_enabled", false)) lvName = "BLOCKS"
+        val enabledNow = prefs.getBoolean("texture_layer_enabled", false)
+
         sub.addView(TextView(this).apply {
-            text = "EN VIVO AHORA (cambio inmediato sin cerrar el juego)"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.DEFAULT_BOLD
+            text = "TEXTURA 3D MINECRAFT · 0% cambio de DPI y resolución"
+            setTextColor(Color.parseColor("#7DD3FC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(4))
         })
-        val liveRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(0.70f to "70%\nUltra FPS", 0.80f to "80%\nFluido", 0.90f to "90%\nBalance", 1.0f to "100%\nNativa").forEach { (sc, lbl) ->
-            val selected = abs(liveResScale - sc) < 0.02f
-            liveRow.addView(TextView(this).apply {
+        val lvRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("ORIGINAL" to "Original", "LIGHT" to "Ligero", "RETRO" to "Retro", "BLOCKS" to "Bloques", "EXTREME" to "Extremo").forEach { (key, lbl) ->
+            val selected = if (key == "ORIGINAL") !enabledNow else (enabledNow && lvName == key)
+            lvRow.addView(TextView(this).apply {
                 text = lbl; gravity = Gravity.CENTER
                 setTextColor(if (selected) Color.parseColor("#05131E") else Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.DEFAULT_BOLD
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
                 background = boxBg(if (selected) "#7DD3FC" else "#101B2B", if (selected) "#E0F2FE" else "#3E7CA6", 10)
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
                 setOnClickListener {
-                    scope.launch {
-                        if (!ensureShizukuReady()) return@launch
-                        val ok = optimizer.applyGlobalScreenResolution(sc, nativeW, nativeH, nativeDpi)
-                        if (ok) {
-                            liveResScale = sc
-                            showHudFeedback(
-                                if (sc >= 0.99f) "Resolución nativa 100% restaurada ✓"
-                                else "Resolución en vivo ${(sc * 100).roundToInt()}% aplicada ✓"
-                            )
-                            handler.post { openSubPanel(SubPanel.RESOLUTION) }
-                        } else {
-                            showHudFeedback("No se pudo cambiar resolución en vivo", isError = true)
-                        }
-                    }
+                    SoundFx.playClick()
+                    if (key == "ORIGINAL") prefs.edit().putBoolean("texture_layer_enabled", false).apply()
+                    else prefs.edit().putBoolean("texture_layer_enabled", true).putString("texture_level", key).apply()
+                    openSubPanel(SubPanel.RESOLUTION)
                 }
             })
         }
-        sub.addView(liveRow)
+        sub.addView(lvRow)
 
-        // Fila 2: Escala por Juego (Game Overlay / Textura Minecraft — requiere reiniciar juego)
+        fun relaunchWith(block: suspend (List<String>, String) -> Unit) {
+            scope.launch {
+                if (!ensureShizukuReady()) return@launch
+                val fg = optimizer.getForegroundPackage()
+                val pkgs = prefs.getStringSet("selected_games", emptySet()).orEmpty().toMutableSet()
+                if (fg != null && fg != packageName) pkgs += fg
+                if (pkgs.isEmpty()) { showHudFeedback("Abre Free Fire o marca un juego primero", isError = true); return@launch }
+                val target = if (fg != null && fg != packageName) fg else (optimizer.pickTexturePkg(pkgs.toList()) ?: pkgs.first())
+                block(pkgs.toList(), target)
+                showHudFeedback("Reiniciando juego…")
+                optimizer.forceStopGame(target)
+                delay(450)
+                handler.post {
+                    closeMainPanel()
+                    packageManager.getLaunchIntentForPackage(target)?.let {
+                        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(it)
+                    }
+                }
+            }
+        }
+
         sub.addView(TextView(this).apply {
-            text = "TEXTURA / JUEGO (requiere reiniciar partida)"
-            setTextColor(Color.parseColor("#A78BFA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(8), 0, dp(4))
+            text = "↻  Aplicar textura y reiniciar juego"; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#34D399", "#A7F3D0", 10)
+            setPadding(dp(8), dp(9), dp(8), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            setOnClickListener {
+                SoundFx.playBoost()
+                relaunchWith { pkgs, target ->
+                    val on = prefs.getBoolean("texture_layer_enabled", false)
+                    val level = if (on) runCatching { com.rendimax.app.core.TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }
+                        .getOrDefault(com.rendimax.app.core.TextureLevel.BLOCKS) else com.rendimax.app.core.TextureLevel.ORIGINAL
+                    optimizer.applyTextureLightProfile(
+                        listOf(target), level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false), 0
+                    )
+                }
+            }
+        })
+
+        sub.addView(TextView(this).apply {
+            text = "RESOLUCIÓN INTERNA DEL JUEGO (sin tocar DPI)"
+            setTextColor(Color.parseColor("#A78BFA")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(10), 0, dp(4))
         })
         val gameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(0.45f to "45%\nMinecraft", 0.65f to "65%\nLigero", 1.0f to "100%\nOriginal").forEach { (sc, lbl) ->
+        listOf(0.50f to "50%", 0.65f to "65%", 0.80f to "80%", 1.0f to "100%").forEach { (sc, lbl) ->
             val selected = abs(gameOverlayScale - sc) < 0.02f
             gameRow.addView(TextView(this).apply {
                 text = lbl; gravity = Gravity.CENTER
@@ -1063,47 +1152,22 @@ class HudOverlayService : Service() {
                 background = boxBg(if (selected) "#A78BFA" else "#101B2B", if (selected) "#EDE9FE" else "#4C3E8A", 10)
                 setPadding(dp(4), dp(8), dp(4), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
-                setOnClickListener {
-                    gameOverlayScale = sc
-                    openSubPanel(SubPanel.RESOLUTION)
-                }
+                setOnClickListener { SoundFx.playClick(); gameOverlayScale = sc; openSubPanel(SubPanel.RESOLUTION) }
             })
         }
         gameRow.addView(TextView(this).apply {
-            text = "↻ Aplicar\ny Reiniciar"; gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#05131E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
-            background = boxBg("#34D399", "#A7F3D0", 10)
+            text = "↻ Aplicar"; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#A78BFA", "#EDE9FE", 10)
             setPadding(dp(4), dp(8), dp(4), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { setMargins(dp(3), 0, dp(2), 0) }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply { setMargins(dp(3), 0, dp(2), 0) }
             setOnClickListener {
-                scope.launch {
-                    if (!ensureShizukuReady()) return@launch
-                    val fg = optimizer.getForegroundPackage()
-                    val pkgs = getSharedPreferences("settings", 0).getStringSet("selected_games", emptySet()).orEmpty().toMutableSet()
-                    if (fg != null && fg != packageName) pkgs += fg
-                    if (pkgs.isEmpty()) {
-                        showHudFeedback("Abre Free Fire o marca un juego primero", isError = true)
-                        return@launch
-                    }
-                    optimizer.applyGameGraphicsIntervention(pkgs.toList(), gameOverlayScale, 0)
-                    val target = if (fg != null && fg != packageName) fg else pkgs.first()
-                    showHudFeedback("Reiniciando juego al ${(gameOverlayScale * 100).roundToInt()}%…")
-                    optimizer.forceStopGame(target)
-                    delay(450)
-                    handler.post {
-                        closeMainPanel()
-                        packageManager.getLaunchIntentForPackage(target)?.let {
-                            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(it)
-                        }
-                    }
-                }
+                SoundFx.playBoost()
+                relaunchWith { pkgs, _ -> optimizer.applyGameGraphicsIntervention(pkgs, gameOverlayScale, 0) }
             }
         })
         sub.addView(gameRow)
     }
-
     private fun buildSettingsSubPanel(sub: LinearLayout) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(makeHexButton("▏", "Línea lateral", useEdgeLine) {
@@ -1147,7 +1211,21 @@ class HudOverlayService : Service() {
         }
     }
 
+    private fun refreshGameForeground() {
+        scope.launch {
+            val fg = optimizer.getForegroundPackage() ?: return@launch
+            val watched = getSharedPreferences("settings", 0).getStringSet("selected_games", emptySet()).orEmpty()
+            val inGame = fg in watched
+            if (inGame != gameInFg) {
+                gameInFg = inGame
+                if (!panelOpen && !focusEditing) shizuku.setTouchPaused(!inGame)
+                handler.post { syncFocusRing() }
+            }
+        }
+    }
+
     private fun updateLiveTelemetry() {
+        if (sensEnabled && (++fgTick % 3 == 0)) refreshGameForeground()
         val mem = DeviceInfoReader.memory(this)
         val cpu = DeviceInfoReader.cpu()
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -1170,7 +1248,19 @@ class HudOverlayService : Service() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        computeScreen()
+        syncFocusRing()
+        pushTouchConfig()
+        refreshGameForeground()
+    }
+
     override fun onDestroy() {
+        ringView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        editBar?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        val s = shizuku
+        CoroutineScope(Dispatchers.IO).launch { s.configureTouch(false, 1, 1f, 1f, false, 0, 0, 0, 0, 0) }
         running = false
         _isRunning.value = false
         scope.cancel()
@@ -1451,6 +1541,189 @@ class HudOverlayService : Service() {
         }
     }
 
+    // ---------- Sensibilidad real: prefs, anillo de enfoque y motor tactil ----------
+
+    private fun loadSensPrefs() {
+        val p = getSharedPreferences("settings", 0)
+        sensEnabled = p.getBoolean("hud_sens_on", false)
+        touchAccel = p.getBoolean("hud_sens_accel", false)
+        sensAreaIdx = p.getInt("hud_sens_area", 1)
+        hudSensX = p.getFloat("hud_sens_x", 1.0f)
+        hudSensY = p.getFloat("hud_sens_y", 1.0f)
+        focusCx = p.getInt("hud_focus_cx", 0)
+        focusCy = p.getInt("hud_focus_cy", 0)
+        focusR = p.getInt("hud_focus_r", 0)
+    }
+
+    private fun saveSensPrefs() {
+        getSharedPreferences("settings", 0).edit()
+            .putBoolean("hud_sens_on", sensEnabled)
+            .putBoolean("hud_sens_accel", touchAccel)
+            .putInt("hud_sens_area", sensAreaIdx)
+            .putFloat("hud_sens_x", hudSensX)
+            .putFloat("hud_sens_y", hudSensY)
+            .putInt("hud_focus_cx", focusCx)
+            .putInt("hud_focus_cy", focusCy)
+            .putInt("hud_focus_r", focusR)
+            .apply()
+    }
+
+    private fun computeScreen() {
+        val b = wm?.currentWindowMetrics?.bounds
+        screenW = b?.width() ?: resources.displayMetrics.widthPixels
+        screenH = b?.height() ?: resources.displayMetrics.heightPixels
+        if (focusR <= 0) focusR = dp(70)
+        if (focusCx <= 0 || focusCy <= 0) {
+            focusCx = (screenW * 0.82f).roundToInt()
+            focusCy = (screenH * 0.5f).roundToInt()
+        }
+        focusCx = focusCx.coerceIn(0, screenW)
+        focusCy = focusCy.coerceIn(0, screenH)
+    }
+
+    private fun pushTouchConfig() {
+        scope.launch {
+            shizuku.configureTouch(sensEnabled, sensAreaIdx, hudSensX, hudSensY, touchAccel, focusCx, focusCy, focusR, screenW, screenH)
+            shizuku.setTouchPaused(panelOpen || focusEditing || !gameInFg)
+        }
+    }
+
+    private fun pauseTouch(p: Boolean) {
+        if (!sensEnabled) return
+        scope.launch { shizuku.setTouchPaused(p) }
+    }
+
+    private fun syncFocusRing() {
+        handler.post {
+            ringView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+            ringView = null
+            val show = sensEnabled && sensAreaIdx == 3 && gameInFg && (!panelOpen || focusEditing)
+            if (!show && !focusEditing) return@post
+            val size = focusR * 2 + dp(24)
+            val view = FocusZoneRingView(this)
+            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                (if (focusEditing) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            val lp = WindowManager.LayoutParams(
+                size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = focusCx - size / 2
+                y = focusCy - size / 2
+            }
+            view.editing = focusEditing
+            if (focusEditing) {
+                var sx = 0; var sy = 0; var dx0 = 0f; var dy0 = 0f
+                view.setOnTouchListener { _, ev ->
+                    when (ev.action) {
+                        MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; dx0 = ev.rawX; dy0 = ev.rawY }
+                        MotionEvent.ACTION_MOVE -> {
+                            lp.x = sx + (ev.rawX - dx0).roundToInt()
+                            lp.y = sy + (ev.rawY - dy0).roundToInt()
+                            focusCx = (lp.x + lp.width / 2).coerceIn(0, screenW)
+                            focusCy = (lp.y + lp.height / 2).coerceIn(0, screenH)
+                            try { wm?.updateViewLayout(view, lp) } catch (_: Exception) {}
+                        }
+                    }
+                    true
+                }
+            }
+            try { wm?.addView(view, lp) } catch (_: Exception) { return@post }
+            ringView = view
+            ringLp = lp
+        }
+    }
+
+    private fun startFocusEdit() {
+        focusEditing = true
+        closeMainPanel()
+        scope.launch { shizuku.setTouchPaused(true) }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = boxBg("#EE081322", "#7DD3FC", 14)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        bar.addView(TextView(this).apply {
+            text = "Arrastra el círculo · Tamaño"
+            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+        })
+        bar.addView(SeekBar(this).apply {
+            max = 100; progress = ((focusR - dp(40)) * 100f / dp(120)).roundToInt().coerceIn(0, 100)
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), 0, dp(8), 0) }
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
+                    if (u) {
+                        focusR = dp(40) + (p * dp(120) / 100)
+                        val rv = ringView; val rlp = ringLp
+                        if (rv != null && rlp != null) {
+                            val sz = focusR * 2 + dp(24)
+                            rlp.width = sz; rlp.height = sz
+                            rlp.x = focusCx - sz / 2; rlp.y = focusCy - sz / 2
+                            try { wm?.updateViewLayout(rv, rlp) } catch (_: Exception) {}
+                        } else {
+                            syncFocusRing()
+                        }
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        bar.addView(TextView(this).apply {
+            text = "✓ LISTO"; setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#7DD3FC", "#E0F2FE", 8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { SoundFx.playBoost(); endFocusEdit() }
+        })
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(14) }
+        handler.post {
+            try { wm?.addView(bar, lp); editBar = bar } catch (_: Exception) {}
+            syncFocusRing()
+        }
+    }
+
+    private fun endFocusEdit() {
+        focusEditing = false
+        editBar?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        editBar = null
+        sensEnabled = true
+        saveSensPrefs()
+        pushTouchConfig()
+        refreshGameForeground()
+        syncFocusRing()
+        showHudFeedback("Zona de enfoque guardada ✓")
+    }
+
+    private class FocusZoneRingView(ctx: Context) : View(ctx) {
+        var editing = false
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val cx = width / 2f; val cy = height / 2f
+            val r = minOf(width, height) / 2f - 6f * d
+            p.style = Paint.Style.FILL
+            p.color = Color.parseColor(if (editing) "#337DD3FC" else "#147DD3FC")
+            canvas.drawCircle(cx, cy, r, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2f * d
+            p.color = Color.parseColor(if (editing) "#E67DD3FC" else "#8C7DD3FC")
+            canvas.drawCircle(cx, cy, r, p)
+            p.strokeWidth = 1.6f * d
+            p.color = Color.parseColor(if (editing) "#CCA5E3FF" else "#667DD3FC")
+            canvas.drawCircle(cx, cy, r * 0.55f, p)
+            p.style = Paint.Style.FILL
+            canvas.drawCircle(cx, cy, 3f * d, p)
+        }
+    }
     companion object {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
