@@ -46,6 +46,7 @@ import com.rendimax.app.core.Optimizer
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.shizuku.ShizukuManager
 import com.rendimax.app.shizuku.ShizukuStatus
+import com.rendimax.app.ui.SoundFx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -309,9 +310,14 @@ class HudOverlayService : Service() {
                 layoutParams = FrameLayout.LayoutParams(dp(44), dp(44))
             }
             val logo = ImageView(this).apply {
-                setImageResource(R.drawable.ic_launcher_foreground)
+                setImageResource(R.drawable.vortex_logo_hd)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                scaleX = 1.35f; scaleY = 1.35f
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setOval(0, 0, view.width, view.height)
+                    }
+                }
                 layoutParams = FrameLayout.LayoutParams(dp(44), dp(44))
             }
             ball.addView(logo)
@@ -520,7 +526,10 @@ class HudOverlayService : Service() {
                 }
                 false
             }
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                SoundFx.playClick()
+                onClick()
+            }
         }
     }
 
@@ -540,13 +549,21 @@ class HudOverlayService : Service() {
         }
         val leftR1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         leftR1.addView(makeHexButton("⚡", "RAM") {
-            showHudFeedback("Limpiando RAM y cerrando apps ocultas…")
+            showHudFeedback("Liberando RAM y ZRAM a fondo…")
             scope.launch {
                 if (!ensureShizukuReady()) return@launch
                 val fg = optimizer.getForegroundPackage()
-                val (killed, freed) = optimizer.deepCleanRam(excludePkgs = setOfNotNull(fg))
+                val (killed, freed) = optimizer.deepCleanRam(
+                    excludePkgs = setOfNotNull(fg),
+                    isRoot = shizuku.uid == 0
+                )
+                val freedTxt = if (freed >= 1024L) {
+                    String.format(Locale.US, "+%.2f GB (%d MB)", freed / 1024f, freed)
+                } else {
+                    "+$freed MB"
+                }
                 handler.post { updateLiveTelemetry() }
-                showHudFeedback("✓ RAM limpia: $killed apps cerradas · +$freed MB libres")
+                showHudFeedback("✓ RAM limpia: $killed apps · $freedTxt libres")
             }
         })
         leftR1.addView(makeHexButton("⚙", "Ajustes") { openSubPanel(SubPanel.SETTINGS) })

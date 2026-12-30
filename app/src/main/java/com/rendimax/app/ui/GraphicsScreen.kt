@@ -265,7 +265,7 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
         )
         SwitchRow(
             title = "Activar Textura Ligera en tus juegos",
-            desc = "Usa “Guardar y Reiniciar” para que Android aplique el nuevo escalado al instante.",
+            desc = "Activa escalado dinámico real de búfer en juego (compatible con Samsung One UI). Tu pantalla vuelve a 1080p automáticamente al salir del juego.",
             checked = s.textureEnabled,
             onChange = { vm.updateTextureDraft(enabled = it) },
             tint = AccentEmerald
@@ -290,7 +290,7 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
             )
         }
         PrimaryButton(
-            text = "GUARDAR Y REINICIAR JUEGO (EFECTO YA)",
+            text = "GUARDAR Y ABRIR JUEGO (EFECTO REAL YA)",
             height = 48.dp,
             brush = EmeraldButtonBrush,
             modifier = Modifier.fillMaxWidth(),

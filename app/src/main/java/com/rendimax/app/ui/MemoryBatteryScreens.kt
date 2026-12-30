@@ -96,9 +96,19 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
             SpecTile("BAT", "${s.battery.level}%", Modifier.weight(0.85f))
         }
 
-        // Gráfico de línea animado en vivo (CPU y RAM)
+        // Gráfico osciloscopio realista Dual-Channel en vivo (CPU y RAM)
         Panel(title = "Monitor en Tiempo Real") {
-            LiveTelemetryChart(cpuHistory = s.cpuHistory, ramHistory = s.ramHistory)
+            val cpuTxt = if (s.cpu.currentMhz > 0) String.format(Locale.US, "%d%% · %.2f GHz", s.cpu.usagePercent, s.cpu.currentMhz / 1000f)
+            else "${s.cpu.usagePercent}%"
+            val ramTxt = "${s.mem.usedPercent}% · ${s.mem.availMb} MB"
+            val tempTxt = String.format(Locale.US, "%.1f°C", s.battery.tempC)
+            LiveTelemetryChart(
+                cpuHistory = s.cpuHistory,
+                ramHistory = s.ramHistory,
+                cpuLabel = cpuTxt,
+                ramLabel = ramTxt,
+                tempLabel = tempTxt
+            )
         }
 
         SegmentedSelector(
@@ -161,11 +171,19 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                 )
             }
 
-            // Limpiar RAM + Apps en segundo plano con botón rojo "Detener" individual (estilo Zayon)
-            Panel(title = "Limpiar RAM · ${s.mem.availMb} MB libres") {
+            // Limpiar RAM (Alto Impacto + ZRAM + bloatware seguro)
+            Panel(
+                title = "Limpiar RAM · ${s.mem.availMb} MB libres" +
+                    if (s.mem.zramTotalMb > 0L) " · ZRAM ${s.mem.zramUsedMb} MB" else ""
+            ) {
+                Text(
+                    "Cierra apps ocultas y bloatware seguro (sin tocar tu juego, launcher ni llamadas), envía TRIM_MEMORY crítico y libera RAM + ZRAM.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton(
-                        text = "Limpiar ahora",
+                        text = "Liberar RAM a fondo",
                         icon = Icons.Filled.CleaningServices,
                         height = 44.dp,
                         modifier = Modifier.weight(1f),
@@ -318,6 +336,34 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     }
                 }
             }
+
+            // Limpiador Profundo de Basura Acumulada
+            Panel(title = "🗑 Limpiador Profundo de Basura", accent = AccentViolet) {
+                Text(
+                    "Elimina cachés ocultas del sistema, cachés externas (`Android/data/*/cache` y `code_cache` sin tocar tus datos ni OBB), miniaturas residuales (`.thumbnails`), logs/temporales y compacta el almacenamiento (`fstrim`).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                s.junkReport?.let { jr ->
+                    KeyValue("Última limpieza", "${jr.freedMb} MB recuperados")
+                    Text(
+                        (if (jr.cachesTrimmed) "✓ Cachés int." else "· Cachés int.") + "  ·  " +
+                            (if (jr.externalCachesCleaned) "✓ Cachés ext." else "· Cachés ext.") + "  ·  " +
+                            (if (jr.thumbnailsCleaned) "✓ Miniaturas/Logs" else "· Miniaturas/Logs") + "  ·  " +
+                            (if (jr.fstrimOk) "✓ fstrim" else "· fstrim"),
+                        color = AccentEmerald,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                PrimaryButton(
+                    text = "LIMPIAR BASURA ACUMULADA",
+                    icon = Icons.Filled.Storage,
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = vm::cleanSystemJunk
+                )
+            }
         } else {
             Panel(title = "Telemetría de Batería y Carga Real", accent = HolidayGold) {
                 LinearProgressIndicator(
@@ -345,19 +391,59 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                         Modifier.weight(1f)
                     )
                 }
-                KeyValue("Voltaje", if (s.battery.voltageV > 0f) String.format(Locale.US, "%.2f V", s.battery.voltageV) else "—")
-                KeyValue("Temperatura", String.format(Locale.US, "%.1f °C", s.battery.tempC))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SpecTile(
+                        "Tiempo est.",
+                        when {
+                            s.battery.chargeEtaMin > 0 -> "${s.battery.chargeEtaMin} min"
+                            s.battery.charging -> "Calculando…"
+                            else -> "Descargando"
+                        },
+                        Modifier.weight(1f),
+                        highlight = HolidayGold
+                    )
+                    SpecTile(
+                        "Voltaje",
+                        if (s.battery.voltageV > 0f) String.format(Locale.US, "%.2f V", s.battery.voltageV) else "—",
+                        Modifier.weight(0.9f)
+                    )
+                    SpecTile(
+                        "Temp",
+                        String.format(Locale.US, "%.1f°C", s.battery.tempC),
+                        Modifier.weight(0.9f),
+                        highlight = if (s.battery.tempC >= 40f) AccentAmber else AccentEmerald
+                    )
+                }
                 KeyValue("Estado térmico", s.battery.thermal)
             }
 
-            // Acelerador de Carga Rápida Real
+            // Carga Rápida Turbo Estructurada
             Panel(
-                title = if (s.fastChargeEnabled) "⚡ Carga Rápida · ACTIVA" else "⚡ Acelerador de Carga Rápida",
+                title = if (s.fastChargeEnabled) "⚡ Carga Rápida Turbo · ACTIVA" else "⚡ Carga Rápida Turbo",
                 accent = HolidayGold
             ) {
                 Text(
-                    "Activa carga rápida/súper rápida OEM (Samsung), baja pantalla a 60 Hz y brillo bajo, apaga escaneos Wi-Fi/BT, sincronización y apps ocultas para que entre el máximo amperaje real y cargue más rápido y frío.",
+                    "Desbloquea el máximo amperaje real que admite tu cargador (25W/45W) eliminando el consumo parásito:",
                     style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "1. Protocolos OEM (Super Fast Charge) + Bypass OFF + protect_battery OFF",
+                        "2. Deep Doze sin Wakelocks (dumpsys deviceidle force-idle)",
+                        "3. Cero drenaje: apps cerradas, Wi-Fi/BLE scan y sync OFF",
+                        "4. Pantalla fría: 60 Hz, brillo 35 y apagado en 15 s"
+                    ).forEach { stage ->
+                        Text(
+                            stage,
+                            color = if (s.fastChargeEnabled) HolidayGold else TextPrimary.copy(alpha = 0.85f),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+                Text(
+                    "Tip: conecta tu cargador, actívalo y apaga la pantalla para desbloquear el máximo vataje real (no reduce la física del cargador, pero evita toda pérdida por uso/calor).",
+                    style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
                 PrimaryButton(
@@ -369,18 +455,18 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                 )
             }
 
-            // Optimizar Batería para Durar Más Horas
+            // Optimizar Batería manteniendo ALTO RENDIMIENTO (sin bajar a 60 Hz)
             Panel(
-                title = if (s.batteryLongevityEnabled) "🔋 Autonomía Extendida · ACTIVA" else "🔋 Optimizar Batería (Durar Más)",
+                title = if (s.batteryLongevityEnabled) "🔋 Batería Pro · ACTIVA (Máx Hz)" else "🔋 Optimizar Batería (Alto Rendimiento · Máx Hz)",
                 accent = AccentEmerald
             ) {
                 Text(
-                    "Activa batería adaptable, 60 Hz, congelador nativo de procesos, apaga escaneos en 2º plano y duerme apps ociosas para estirar al máximo las horas de pantalla.",
+                    "Mantiene tus 120 Hz / Hz máximos y alto rendimiento (SIN activar ahorro limitador). Solo congela procesos nativos, quita blurs, apaga escaneos ocultos Wi-Fi/BLE/logs y duerme apps ociosas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 PrimaryButton(
-                    text = if (s.batteryLongevityEnabled) "DESACTIVAR MODO AUTONOMÍA" else "OPTIMIZAR BATERÍA AHORA",
+                    text = if (s.batteryLongevityEnabled) "DESACTIVAR MODO BATERÍA PRO" else "OPTIMIZAR BATERÍA (SIN PERDER HZ)",
                     icon = Icons.Filled.BatterySaver,
                     brush = EmeraldButtonBrush,
                     modifier = Modifier.fillMaxWidth(),

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,8 +85,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // ---------- Tema Estacional Modular (fácil de actualizar según la temporada del año) ----------
-enum class AppSeason(val badge: String) {
-    WINTER_HOLIDAY("❄ NAVIDAD & AÑO NUEVO 2027"),
+enum class AppSeason(val subtitle: String) {
+    WINTER_HOLIDAY("GAME SPACE & PERFORMANCE"),
     STANDARD("GAME SPACE PRO")
 }
 
@@ -475,41 +477,32 @@ fun AppLogo(modifier: Modifier = Modifier) {
     val shape = CircleShape
     val inf = rememberInfiniteTransition(label = "logoHalo")
     val glowAlpha by inf.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.85f,
+        initialValue = 0.45f,
+        targetValue = 0.95f,
         animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "logoGlow"
     )
     Box(
         modifier
             .clip(shape)
+            .background(Color(0xFF050912))
             .border(
                 2.dp,
                 Brush.linearGradient(
                     listOf(
                         IceBright.copy(alpha = glowAlpha),
-                        AccentIndigo.copy(alpha = glowAlpha),
-                        AccentEmerald.copy(alpha = glowAlpha * 0.8f)
+                        AccentViolet.copy(alpha = glowAlpha * 0.9f),
+                        HolidayGold.copy(alpha = glowAlpha * 0.85f)
                     )
                 ),
                 shape
             )
     ) {
         Image(
-            painterResource(R.drawable.ic_launcher_background),
-            contentDescription = null,
+            painterResource(R.drawable.vortex_logo_hd),
+            contentDescription = "VORTEX",
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
-        )
-        Image(
-            painterResource(R.drawable.ic_launcher_foreground),
-            contentDescription = "VORTEX",
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = 1.38f
-                    scaleY = 1.38f
-                }
         )
     }
 }
@@ -553,7 +546,10 @@ fun PrimaryButton(
     )
     Box(
         modifier
-            .bounceClick(onClick = onClick)
+            .bounceClick {
+                SoundFx.playClick()
+                onClick()
+            }
             .height(height)
             .clip(shape)
             .background(brush)
@@ -682,86 +678,182 @@ fun HoldToLaunchButton(
 }
 
 /**
- * Gráfico de línea animada en vivo (estilo Rendimiento de Zayon).
- * Muestra el historial de CPU (celeste hielo) y RAM (verde esmeralda).
+ * Osciloscopio Dual-Channel realista de CPU y RAM con curvas cúbicas Bézier,
+ * halo luminoso multicapa, grilla de precisión y lecturas digitales en vivo.
  */
 @Composable
 fun LiveTelemetryChart(
     cpuHistory: List<Float>,
     ramHistory: List<Float>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cpuLabel: String = "",
+    ramLabel: String = "",
+    tempLabel: String = ""
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(
+    val shape = RoundedCornerShape(16.dp)
+    val inf = rememberInfiniteTransition(label = "scopePulse")
+    val pulseR by inf.animateFloat(
+        initialValue = 4.5f,
+        targetValue = 9.0f,
+        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulseRadius"
+    )
+    Column(
         modifier
             .fillMaxWidth()
-            .height(130.dp)
+            .heightIn(min = 172.dp)
             .clip(shape)
-            .background(Color(0xFF080D15))
-            .border(1.dp, BorderSubtle, shape)
-            .padding(10.dp)
+            .background(Brush.verticalGradient(listOf(Color(0xFF060C15), Color(0xFF04080E))))
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(IceBlue.copy(alpha = 0.42f), BorderSubtle, AccentEmerald.copy(alpha = 0.32f))),
+                shape
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            // Líneas horizontales de referencia (25%, 50%, 75%)
-            for (i in 1..3) {
-                val y = h * (i / 4f)
-                drawLine(
-                    color = Color.White.copy(alpha = 0.06f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
-            }
-            fun drawSeries(values: List<Float>, strokeColor: Color, fillArea: Boolean) {
-                if (values.size < 2) return
-                val path = Path()
-                val stepX = w / (values.size - 1).coerceAtLeast(1)
-                var lastX = 0f
-                var lastY = h
-                values.forEachIndexed { idx, v ->
-                    val x = idx * stepX
-                    val y = h - (v.coerceIn(0f, 1f) * (h - 10f)) - 5f
-                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    lastX = x; lastY = y
-                }
-                if (fillArea) {
-                    val fillPath = Path().apply {
-                        addPath(path)
-                        lineTo(w, h)
-                        lineTo(0f, h)
-                        close()
-                    }
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(listOf(strokeColor.copy(alpha = 0.28f), Color.Transparent))
+        // Cabecera digital tipo osciloscopio profesional
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                Modifier.weight(1f, fill = false),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(IceBlue))
+                    Text(
+                        if (cpuLabel.isNotBlank()) "CPU $cpuLabel" else "CPU",
+                        color = IceBright,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                // Halo suave debajo de la línea
-                drawPath(
-                    path = path,
-                    color = strokeColor.copy(alpha = 0.25f),
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = path,
-                    color = strokeColor,
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                // Punto luminoso en vivo al final de la curva
-                drawCircle(color = strokeColor.copy(alpha = 0.32f), radius = 6.5.dp.toPx(), center = Offset(lastX, lastY))
-                drawCircle(color = Color.White, radius = 3.dp.toPx(), center = Offset(lastX, lastY))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(AccentEmerald))
+                    Text(
+                        if (ramLabel.isNotBlank()) "RAM $ramLabel" else "RAM",
+                        color = AccentEmerald,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            drawSeries(ramHistory, AccentEmerald, fillArea = false)
-            drawSeries(cpuHistory, IceBlue, fillArea = true)
+            if (tempLabel.isNotBlank()) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    tempLabel,
+                    color = HolidayGold,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
         }
-        Row(
-            Modifier.align(Alignment.TopEnd),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("● CPU", color = IceBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text("● RAM", color = AccentGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+
+        Box(Modifier.fillMaxWidth().height(124.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val padLeft = 26.dp.toPx()
+                val w = (size.width - padLeft).coerceAtLeast(10f)
+                val h = size.height
+
+                // Grilla horizontal (25, 50, 75, 100%) y vertical tenue
+                for (i in 0..4) {
+                    val y = h * (i / 4f)
+                    drawLine(
+                        color = if (i == 0 || i == 4) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.045f),
+                        start = Offset(padLeft, y),
+                        end = Offset(padLeft + w, y),
+                        strokeWidth = 1f
+                    )
+                }
+                val vCols = 6
+                for (c in 0..vCols) {
+                    val x = padLeft + w * (c.toFloat() / vCols)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.035f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 1f
+                    )
+                }
+
+                fun drawBezierSeries(values: List<Float>, strokeColor: Color, fillArea: Boolean) {
+                    if (values.size < 2) return
+                    val stepX = w / (values.size - 1).coerceAtLeast(1)
+                    val pts = values.mapIndexed { idx, v ->
+                        Offset(
+                            x = padLeft + idx * stepX,
+                            y = h - (v.coerceIn(0.02f, 0.98f) * (h - 8f)) - 4f
+                        )
+                    }
+                    val path = Path().apply {
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 0 until pts.lastIndex) {
+                            val p0 = pts[i]
+                            val p1 = pts[i + 1]
+                            val cx = (p0.x + p1.x) * 0.5f
+                            cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                        }
+                    }
+                    if (fillArea) {
+                        val fillPath = Path().apply {
+                            addPath(path)
+                            lineTo(pts.last().x, h)
+                            lineTo(pts.first().x, h)
+                            close()
+                        }
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                listOf(strokeColor.copy(alpha = 0.30f), strokeColor.copy(alpha = 0.04f), Color.Transparent)
+                            )
+                        )
+                    }
+                    // Halo exterior ancho + brillo medio + núcleo nítido
+                    drawPath(
+                        path = path,
+                        color = strokeColor.copy(alpha = 0.16f),
+                        style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = path,
+                        color = strokeColor.copy(alpha = 0.42f),
+                        style = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = path,
+                        color = strokeColor,
+                        style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    val last = pts.last()
+                    drawCircle(color = strokeColor.copy(alpha = 0.25f), radius = pulseR.dp.toPx(), center = last)
+                    drawCircle(color = strokeColor, radius = 4.dp.toPx(), center = last)
+                    drawCircle(color = Color.White, radius = 2.dp.toPx(), center = last)
+                }
+
+                drawBezierSeries(ramHistory, AccentEmerald, fillArea = false)
+                drawBezierSeries(cpuHistory, IceBlue, fillArea = true)
+            }
+            // Escala vertical izquierda (100% / 50% / 0%)
+            Column(
+                Modifier.fillMaxHeight().width(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("100", color = TextSecondary.copy(alpha = 0.65f), fontFamily = FontFamily.Monospace, fontSize = 8.sp)
+                Text("50", color = TextSecondary.copy(alpha = 0.65f), fontFamily = FontFamily.Monospace, fontSize = 8.sp)
+                Text("0%", color = TextSecondary.copy(alpha = 0.65f), fontFamily = FontFamily.Monospace, fontSize = 8.sp)
+            }
         }
     }
 }
@@ -821,7 +913,10 @@ fun VortexMasterButton(
     Row(
         modifier
             .fillMaxWidth()
-            .bounceClick(enabled = !busy, onClick = onClick)
+            .bounceClick(enabled = !busy) {
+                SoundFx.playBoost()
+                onClick()
+            }
             .clip(shape)
             .background(bgColor)
             .border(1.2.dp, borderColor.copy(alpha = if (active) pulse else 0.65f), shape)
@@ -999,7 +1094,10 @@ fun SwitchRow(
         Spacer(Modifier.width(8.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = {
+                SoundFx.playToggle(it)
+                onChange(it)
+            },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = OnIce,
                 checkedTrackColor = IceBlue,
@@ -1029,7 +1127,10 @@ fun SegmentedSelector(options: List<String>, selectedIndex: Int, onSelect: (Int)
             Box(
                 Modifier
                     .weight(1f)
-                    .bounceClick { onSelect(i) }
+                    .bounceClick {
+                        if (!selected) SoundFx.playClick()
+                        onSelect(i)
+                    }
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (selected) IceBlue else Color.Transparent)
                     .padding(vertical = 9.dp),

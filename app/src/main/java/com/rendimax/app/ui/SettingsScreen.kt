@@ -53,13 +53,20 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
 
         ShizukuCard(s, vm)
 
-        Panel(title = "Temporada y Efectos Visuales", accent = HolidayGold) {
+        Panel(title = "Efectos Visuales y Sonido", accent = HolidayGold) {
             SwitchRow(
-                title = "❄ Animación de nieve (Navidad & Año Nuevo)",
+                title = "❄ Efecto visual de nieve",
                 desc = "Copos cristalinos y destellos dorados suaves sin consumir FPS.",
                 checked = s.snowEnabled,
                 onChange = vm::toggleSnowfall,
                 tint = HolidayGold
+            )
+            SwitchRow(
+                title = "🔊 Sonidos al activar opciones",
+                desc = "Reproduce un sonido futurista corto al tocar botones o switches.",
+                checked = s.soundEnabled,
+                onChange = vm::toggleSoundFx,
+                tint = IceBlue
             )
         }
 

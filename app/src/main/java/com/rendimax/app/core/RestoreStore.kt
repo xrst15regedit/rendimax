@@ -67,5 +67,7 @@ class RestoreStore(ctx: Context) {
         const val FLAG_OVERDRIVE = "overdrive"
         const val FLAG_FAST_CHARGE = "fast_charge"
         const val FLAG_BATTERY_LONGEVITY = "battery_longevity"
+        const val FLAG_DEVICE_IDLE = "device_idle"
+        const val FLAG_ADRENO_CFG = "adreno_cfg"
     }
 }

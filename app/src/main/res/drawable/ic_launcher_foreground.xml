@@ -6,69 +6,125 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Anillo hexagonal luminoso con degradado cian -> violeta -> rosa -->
+    <!-- Escudo hexagonal exterior con halo suave -->
+    <path
+        android:fillColor="#1A0B1B2E"
+        android:pathData="M54,16 L86.9,35 L86.9,73 L54,92 L21.1,73 L21.1,35 Z"
+        android:strokeWidth="4.2"
+        android:strokeLineJoin="round"
+        android:strokeColor="#3300F0FF" />
+
+    <!-- Borde hexagonal luminoso metálico cian -> violeta -> oro -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,20 L83.4,37 L83.4,71 L54,88 L24.6,71 L24.6,37 Z"
-        android:strokeWidth="2.4"
+        android:pathData="M54,16 L86.9,35 L86.9,73 L54,92 L21.1,73 L21.1,35 Z"
+        android:strokeWidth="1.9"
         android:strokeLineJoin="round">
         <aapt:attr name="android:strokeColor">
             <gradient
                 android:type="linear"
-                android:startX="24"
-                android:startY="20"
-                android:endX="84"
-                android:endY="88">
-                <item android:offset="0" android:color="#FF00F0FF" />
-                <item android:offset="0.5" android:color="#FF6366F1" />
-                <item android:offset="1" android:color="#FFEC4899" />
+                android:startX="21"
+                android:startY="16"
+                android:endX="87"
+                android:endY="92">
+                <item android:offset="0" android:color="#FFA78BFA" />
+                <item android:offset="0.45" android:color="#FF00F0FF" />
+                <item android:offset="1" android:color="#FFFCD34D" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Ala izquierda metálica (blanco brillante -> azul hielo -> violeta) -->
-    <path android:pathData="M30,33 L43,33 L54,61 L47,75 L30,33 Z">
+    <!-- Anillo hexagonal interior fino -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,22 L81.7,38 L81.7,70 L54,86 L26.3,70 L26.3,38 Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#557DD3FC"
+        android:strokeLineJoin="round" />
+
+    <!-- Sombra 3D bajo la V -->
+    <path
+        android:fillColor="#55000000"
+        android:pathData="M29,34 L43,34 L54,66 L65,34 L79,34 L59,80 L49,80 Z" />
+
+    <!-- Ala izquierda facetada exterior (titanio cromado -> violeta) -->
+    <path android:pathData="M28,31 L42,31 L54,64 L48.5,77 L28,31 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="30"
-                android:startY="33"
+                android:startX="28"
+                android:startY="31"
                 android:endX="54"
-                android:endY="75">
-                <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="0.55" android:color="#FF7DD3FC" />
-                <item android:offset="1" android:color="#FF818CF8" />
+                android:endY="77">
+                <item android:offset="0" android:color="#FFF8FAFC" />
+                <item android:offset="0.45" android:color="#FF7DD3FC" />
+                <item android:offset="1" android:color="#FF6366F1" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Ala derecha afilada (cian neón -> azul eléctrico -> magenta) -->
-    <path android:pathData="M78,33 L65,33 L50,75 L59,75 L78,33 Z">
+    <!-- Bisel interior izquierdo (glow cian plasma) -->
+    <path android:pathData="M37,31 L42,31 L54,64 L51,71 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="78"
-                android:startY="33"
-                android:endX="50"
-                android:endY="75">
+                android:startX="37"
+                android:startY="31"
+                android:endX="54"
+                android:endY="71"
+                android:startColor="#FFFFFFFF"
+                android:endColor="#FF00F0FF" />
+        </aapt:attr>
+    </path>
+
+    <!-- Ala derecha facetada exterior (cian neón -> azul -> oro sutil) -->
+    <path android:pathData="M80,31 L66,31 L48.5,77 L58.5,77 L80,31 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="80"
+                android:startY="31"
+                android:endX="48.5"
+                android:endY="77">
                 <item android:offset="0" android:color="#FF00F5D4" />
-                <item android:offset="0.5" android:color="#FF00B4FF" />
-                <item android:offset="1" android:color="#FFF43F5E" />
+                <item android:offset="0.5" android:color="#FF38BDF8" />
+                <item android:offset="1" android:color="#FFFCD34D" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Corte central luminoso VORTEX -->
-    <path android:pathData="M39,47 L69,47 L66,52 L36,52 Z">
+    <!-- Bisel interior derecho especular blanco/hielo -->
+    <path android:pathData="M66,31 L71,31 L58.5,77 L54,64 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="36"
-                android:startY="49"
-                android:endX="69"
-                android:endY="49"
-                android:startColor="#FF00F5D4"
-                android:endColor="#FFFFFFFF" />
+                android:startX="71"
+                android:startY="31"
+                android:endX="54"
+                android:endY="77"
+                android:startColor="#FFE0F2FE"
+                android:endColor="#FF0EA5E9" />
+        </aapt:attr>
+    </path>
+
+    <!-- Núcleo luminoso central en la base de la V -->
+    <path
+        android:fillColor="#E0FFFFFF"
+        android:pathData="M54,56 L58.5,64 L54,75 L49.5,64 Z" />
+
+    <!-- Línea de energía horizontal sutil -->
+    <path android:pathData="M34,47 L74,47 L72,50 L36,50 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="34"
+                android:startY="48.5"
+                android:endX="74"
+                android:endY="48.5">
+                <item android:offset="0" android:color="#0000F0FF" />
+                <item android:offset="0.5" android:color="#EEFFFFFF" />
+                <item android:offset="1" android:color="#00FCD34D" />
+            </gradient>
         </aapt:attr>
     </path>
 </vector>

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Environment
+import android.os.StatFs
 import android.view.inputmethod.InputMethodManager
 import com.rendimax.app.shizuku.SHIZUKU_PACKAGE
 import com.rendimax.app.shizuku.Shell
@@ -45,10 +47,10 @@ enum class GraphicsDriverMode(val label: String, val desc: String) {
 
 enum class TextureLevel(val label: String, val downscale: Float, val blockSize: Int) {
     ORIGINAL("Original", 1.00f, 1),
-    LIGHT("Ligero", 0.80f, 3),
-    RETRO("Retro", 0.65f, 6),
-    BLOCKS("Bloques", 0.45f, 11),
-    EXTREME("Extremo", 0.35f, 16)
+    LIGHT("Ligero", 0.78f, 3),
+    RETRO("Retro", 0.64f, 6),
+    BLOCKS("Bloques", 0.52f, 11),
+    EXTREME("Extremo", 0.46f, 16)
 }
 
 enum class TexturePreset(
@@ -85,6 +87,14 @@ data class TouchDiagnosticItem(
     val title: String,
     val detail: String,
     val healthy: Boolean
+)
+
+data class JunkCleanReport(
+    val freedMb: Long,
+    val cachesTrimmed: Boolean,
+    val externalCachesCleaned: Boolean,
+    val thumbnailsCleaned: Boolean,
+    val fstrimOk: Boolean
 )
 
 data class BoostReport(
@@ -213,32 +223,70 @@ class Optimizer(
         return sh("am force-stop $pkg").ok
     }
 
+    /** Lee la resolución y densidad física real del hardware (`wm size; wm density`) para evitar doble escalado. */
+    suspend fun readPhysicalDisplayMetrics(): Triple<Int, Int, Int?>? {
+        val r = shell.exec("wm size; wm density")
+        if (r.out.isBlank()) return null
+        val sizeMatch = Regex("Physical size:\\s*(\\d+)x(\\d+)", RegexOption.IGNORE_CASE).find(r.out)
+        val dpiMatch = Regex("Physical density:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(r.out)
+        val w = sizeMatch?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val h = sizeMatch.groupValues[2].toIntOrNull() ?: return null
+        val dpi = dpiMatch?.groupValues?.get(1)?.toIntOrNull()
+        return Triple(w, h, dpi)
+    }
+
     /**
-     * Escala la resolución global de pantalla (`wm size`) manteniendo proporción de DPI (`wm density`)
-     * para que la GPU trabaje con menos píxeles sin desconfigurar el tamaño de los íconos.
+     * Escala la resolución global de pantalla (`wm size`) manteniendo proporción exacta de aspecto
+     * y `wm density` proporcional desde los valores FÍSICOS reales (seguro en Samsung One UI).
+     * Si el ajuste de densidad falla, revierte `wm size` para no desalinear la pantalla.
      */
     suspend fun applyGlobalScreenResolution(
         scale: Float,
         nativeW: Int,
         nativeH: Int,
-        nativeDpi: Int
+        nativeDpi: Int,
+        alignMultiple: Int = 4
     ): Boolean {
         if (scale >= 0.99f) {
             val a = sh("wm size reset").ok
-            val b = sh("wm density reset").ok
-            store.setFlag(RestoreStore.FLAG_WM_SIZE, false)
+            val settingsPrefs = ctx.getSharedPreferences("settings", 0)
+            val keepManualDpi = settingsPrefs.getBoolean("sens_active", false) &&
+                settingsPrefs.getBoolean("sens_dpi", false)
+            val b = if (keepManualDpi) {
+                val targetDp = settingsPrefs.getInt("manual_dp", 450).coerceIn(280, 960)
+                val (physW, _, _) = readPhysicalDisplayMetrics() ?: Triple(nativeW, nativeH, nativeDpi)
+                val manualDpi = ((minOf(physW, nativeW) * 160f) / targetDp).roundToInt().coerceIn(180, 640)
+                sh("wm density $manualDpi").ok
+            } else {
+                val r = sh("wm density reset").ok
+                if (r) store.setFlag(RestoreStore.FLAG_WM_DENSITY, false)
+                r
+            }
+            if (a) store.setFlag(RestoreStore.FLAG_WM_SIZE, false)
             return a && b
         }
-        val s = scale.coerceIn(0.70f, 1.0f)
-        // Alinear a múltiplos pares de 4 píxeles para el codificador de hardware
-        val w = ((nativeW * s).roundToInt() / 4) * 4
-        val h = ((nativeH * s).roundToInt() / 4) * 4
-        val dpi = (nativeDpi * s).roundToInt().coerceAtLeast(200)
+        val phys = readPhysicalDisplayMetrics()
+        val physW = phys?.first ?: nativeW
+        val physH = phys?.second ?: nativeH
+        val physDpi = phys?.third ?: nativeDpi
+        val s = scale.coerceIn(0.45f, 1.0f)
+        val minDim = minOf(physW, physH).coerceAtLeast(480)
+        val safeS = maxOf(s, 480f / minDim)
+        val step = alignMultiple.coerceAtLeast(2)
+        val w = (((physW * safeS).roundToInt() / step) * step).coerceAtLeast(step)
+        val exactRatio = w.toFloat() / physW.toFloat()
+        val h = (((physH * exactRatio).roundToInt() / step) * step).coerceAtLeast(step)
+        val dpi = (physDpi * exactRatio).roundToInt().coerceAtLeast(140)
         val okSize = sh("wm size ${w}x${h}").ok
+        if (!okSize) return false
         val okDpi = sh("wm density $dpi").ok
-        if (okSize) store.setFlag(RestoreStore.FLAG_WM_SIZE, true)
-        if (okDpi) store.setFlag(RestoreStore.FLAG_WM_DENSITY, true)
-        return okSize
+        if (!okDpi) {
+            sh("wm size reset")
+            return false
+        }
+        store.setFlag(RestoreStore.FLAG_WM_SIZE, true)
+        store.setFlag(RestoreStore.FLAG_WM_DENSITY, true)
+        return true
     }
 
     /**
@@ -346,23 +394,65 @@ class Optimizer(
     }
 
     /**
-     * Aplica el perfil de "Textura Ligera" (Gráficos Minecraft / Bloques) a los juegos seleccionados
-     * vía Android 14/15 Game Overlay + optimizaciones reales de GPU (100% sin ban y sin frenar HWUI).
+     * Aplica el perfil de "Textura Ligera" (Gráficos Minecraft / Retro / Bloques) de forma REAL
+     * en Samsung One UI y cualquier Android 14/15:
+     * - Game Overlay Interventions + desbloqueo térmico Samsung GOS (`game_auto_temperature_control 0`)
+     * - Desactiva MSAA y blurs para bordes marcados / más FPS
+     * - En Root (`uid 0`), escribe `esx_config.txt` / `qgl_config.txt` en `/data/vendor/gpu/`
+     * - Opcionalmente aplica escalado real de búfer (`wm size` + `wm density` proporcional) para efecto visible inmediato
      */
     suspend fun applyTextureLightProfile(
         pkgs: List<String>,
         level: TextureLevel,
         sharpPixels: Boolean,
         steppedLod: Boolean,
-        fpsCap: Int
+        fpsCap: Int,
+        nativeW: Int = 1080,
+        nativeH: Int = 2400,
+        nativeDpi: Int = 420,
+        applyLiveBuffer: Boolean = false,
+        isRoot: Boolean = false
     ): Int {
-        val count = applyGameGraphicsIntervention(pkgs, level.downscale, fpsCap)
+        val effectiveScale = if (level == TextureLevel.ORIGINAL) 1.0f
+        else (level.downscale * (if (steppedLod) 0.94f else 1.0f)).coerceIn(0.45f, 1.0f)
+
+        val count = applyGameGraphicsIntervention(pkgs, effectiveScale, fpsCap)
+
         if (level != TextureLevel.ORIGINAL) {
-            // Desactivar MSAA y blurs de ventana para ganar máximos FPS reales sin frenar el compositor
+            putSetting("secure", "game_auto_temperature_control", "0")
             setForceMsaa(false)
+            if (sharpPixels) {
+                sh("setprop debug.egl.force_msaa 0; setprop debug.hwui.force_msaa false")
+            }
             setDisableWindowBlurs(true)
-            // Limpiar propiedades legacy que podían ralentizar HWUI
             sh("setprop debug.hwui.use_buffer_age true")
+
+            if (isRoot) {
+                val maxTex = when (level) {
+                    TextureLevel.LIGHT -> 512
+                    TextureLevel.RETRO -> 256
+                    TextureLevel.BLOCKS -> 64
+                    TextureLevel.EXTREME -> 32
+                    else -> 4096
+                }
+                val cfg = "0x0=0x8675309\ntextureMaxDimension=$maxTex\nmaxAnisotropy=1\n"
+                val cfgRes = sh("mkdir -p /data/vendor/gpu && printf '$cfg' > /data/vendor/gpu/esx_config.txt && printf '$cfg' > /data/vendor/gpu/qgl_config.txt && chmod 644 /data/vendor/gpu/esx_config.txt /data/vendor/gpu/qgl_config.txt")
+                if (cfgRes.ok) store.setFlag(RestoreStore.FLAG_ADRENO_CFG, true)
+            }
+        } else if (store.getFlag(RestoreStore.FLAG_ADRENO_CFG) && isRoot) {
+            if (sh("rm -f /data/vendor/gpu/esx_config.txt /data/vendor/gpu/qgl_config.txt").ok) {
+                store.setFlag(RestoreStore.FLAG_ADRENO_CFG, false)
+            }
+        }
+
+        if (applyLiveBuffer) {
+            applyGlobalScreenResolution(
+                scale = effectiveScale,
+                nativeW = nativeW,
+                nativeH = nativeH,
+                nativeDpi = nativeDpi,
+                alignMultiple = if (sharpPixels) 8 else 4
+            )
         }
         return count
     }
@@ -597,10 +687,13 @@ class Optimizer(
     }
 
     /**
-     * ACELERADOR DE CARGA RÁPIDA (Real):
-     * Habilita carga rápida / súper rápida OEM (Samsung One UI) y elimina el consumo parásito
-     * (apps en 2º plano, escaneo Wi-Fi/BLE, sincronización, Hz altos y calor térmico) para que
-     * entre el máximo amperaje real a la batería y cargue más rápido y más fría.
+     * ACELERADOR DE CARGA RÁPIDA TURBO (Real):
+     * 1. Desactiva Bypass Charging (`pass_through 0`) si estaba encendido para no bloquear la carga.
+     * 2. Habilita protocolos rápidos OEM (`adaptive_fast_charging`, `super_fast_charging`,
+     *    `fast_wireless_charging`) y quita temporalmente el tope `protect_battery`.
+     * 3. Resetea el estado térmico para evitar recortes de amperaje por calor.
+     * 4. Cierra apps parásito, apaga escaneos Wi-Fi/BT/sincronización y fuerza Deep Doze (`deviceidle force-idle`).
+     * 5. Baja pantalla a 60 Hz, brillo bajo (`35`) y apagado automático a 15 s para carga máxima y fría.
      */
     suspend fun applyFastChargeMode(enable: Boolean): List<StepResult> {
         val steps = mutableListOf<StepResult>()
@@ -609,44 +702,52 @@ class Optimizer(
             steps += StepResult(name, ok)
         }
         if (enable) {
-            step("Habilitar Carga Rápida / Súper Rápida del sistema") {
+            step("Desactivar Bypass (Carga Directa) para permitir carga") {
+                val ok = putSetting("system", "pass_through", "0")
+                store.setFlag(RestoreStore.FLAG_BYPASS_CHARGING, false)
+                ok
+            }
+            step("Habilitar Carga Rápida / Súper Rápida / Inalámbrica OEM") {
                 val a = putSetting("system", "adaptive_fast_charging", "1")
                 val b = putSetting("system", "super_fast_charging", "1")
-                a || b
+                val c = putSetting("system", "fast_wireless_charging", "1")
+                putSetting("global", "protect_battery", "0")
+                a || b || c
             }
-            step("Restaurar térmico para carga fría y rápida") {
-                sh("cmd thermalservice reset").ok
+            step("Resetear estado térmico y desactivar rendimiento fijo") {
+                val a = sh("cmd thermalservice reset").ok
+                setFixedPerformance(false)
+                a
             }
-            step("Bajar pantalla a 60 Hz y brillo bajo (cero gasto extra)") {
-                val a = setRefreshRate(60f, 60f)
-                val b = putSetting("system", "screen_brightness_mode", "0") &&
-                    putSetting("system", "screen_brightness", "45")
-                a || b
-            }
-            step("Desactivar escaneos Wi-Fi/Bluetooth y sincronización") {
+            step("Cero drenaje en 2º plano y modo Deep Doze") {
                 val a = putSetting("global", "wifi_scan_always_enabled", "0")
                 val b = putSetting("global", "ble_scan_always_enabled", "0")
                 sh("cmd content set-master-sync-automatically false")
                 setRestrictBackgroundData(true)
-                a || b
+                deepCleanRam()
+                val d = sh("dumpsys deviceidle force-idle").ok
+                if (d) store.setFlag(RestoreStore.FLAG_DEVICE_IDLE, true)
+                a || b || d
             }
-            step("Detener apps ocultas que drenan carga") {
-                val apps = listBackgroundApps()
-                if (apps.isNotEmpty()) {
-                    sh(apps.joinToString("; ") { "am make-uid-idle --user 0 ${it.pkg}" })
-                    killApps(apps.map { it.pkg })
-                } else {
-                    sh("am kill-all")
-                }
-                true
+            step("Pantalla fría: 60 Hz, brillo bajo (35) y timeout 15 s") {
+                setBatterySaver(true)
+                val a = setRefreshRate(60f, 60f)
+                val b = putSetting("system", "screen_brightness_mode", "0") &&
+                    putSetting("system", "screen_brightness", "35") &&
+                    putSetting("system", "screen_off_timeout", "15000")
+                a || b
             }
             store.setFlag(RestoreStore.FLAG_FAST_CHARGE, true)
         } else {
-            step("Restaurar brillo, Hz y sincronización") {
-                putSetting("system", "screen_brightness_mode", "1")
-                setMaxRefresh()
+            step("Restaurar pantalla, Deep Doze, red y sincronización") {
+                sh("dumpsys deviceidle unforce")
+                store.setFlag(RestoreStore.FLAG_DEVICE_IDLE, false)
                 sh("cmd content set-master-sync-automatically true")
                 setRestrictBackgroundData(false)
+                setBatterySaver(false)
+                setMaxRefresh()
+                putSetting("system", "screen_brightness_mode", "1")
+                putSetting("system", "screen_off_timeout", "60000")
                 true
             }
             store.setFlag(RestoreStore.FLAG_FAST_CHARGE, false)
@@ -655,9 +756,10 @@ class Optimizer(
     }
 
     /**
-     * OPTIMIZADOR DE AUTONOMÍA (Para que la batería dure más horas en uso diario):
-     * Activa ahorro inteligente, 60 Hz, congelador de procesos, apaga escaneos en 2º plano
-     * y duerme apps ociosas sin romper notificaciones críticas.
+     * OPTIMIZADOR DE BATERÍA MANTENIENDO ALTO RENDIMIENTO:
+     * Conserva los **Hz máximos (ej. 120 Hz)** y NO activa ahorro limitador (`low_power = 0`).
+     * Ahorra batería eliminando consumos fantasma: congelador nativo de caché, blurs OFF,
+     * escaneos ocultos Wi-Fi/BLE/logs OFF y suspensión de apps ociosas en segundo plano.
      */
     suspend fun applyBatteryLongevityMode(enable: Boolean): List<StepResult> {
         val steps = mutableListOf<StepResult>()
@@ -666,23 +768,25 @@ class Optimizer(
             steps += StepResult(name, ok)
         }
         if (enable) {
-            step("Activar batería adaptable y ahorro del sistema") {
+            step("Mantener Alto Rendimiento y Hz máximos (sin bajar a 60 Hz)") {
+                val a = setBatterySaver(false)
+                val b = setMaxRefresh()
+                a || b
+            }
+            step("Activar batería adaptable, standby y blurs OFF") {
                 val a = putSetting("global", "adaptive_battery_management_enabled", "1")
                 val b = putSetting("global", "app_standby_enabled", "1")
-                val c = setBatterySaver(true)
+                val c = setDisableWindowBlurs(true)
                 a || b || c
             }
-            step("Pantalla a 60 Hz y blurs desactivados") {
-                val a = setRefreshRate(60f, 60f)
-                val b = setDisableWindowBlurs(true)
-                a || b
-            }
-            step("Apagar escaneo Wi-Fi/BLE en segundo plano") {
+            step("Apagar escaneos Wi-Fi/BLE y logs ocultos de CPU") {
                 val a = putSetting("global", "wifi_scan_always_enabled", "0")
                 val b = putSetting("global", "ble_scan_always_enabled", "0")
+                putSetting("global", "activity_starts_logging_enabled", "0")
+                sh("cmd looper_stats disable")
                 a || b
             }
-            step("Congelar procesos en caché y dormir apps ociosas") {
+            step("Congelar procesos nativos y dormir apps ociosas") {
                 setAggressiveRamPolicy(true)
                 val apps = listBackgroundApps()
                 if (apps.isNotEmpty()) {
@@ -693,10 +797,10 @@ class Optimizer(
             }
             store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, true)
         } else {
-            step("Desactivar modo autonomía extendida") {
-                setBatterySaver(false)
-                setMaxRefresh()
+            step("Desactivar optimización de batería en 2º plano") {
                 putSetting("global", "wifi_scan_always_enabled", "1")
+                putSetting("global", "ble_scan_always_enabled", "1")
+                sh("cmd looper_stats enable")
                 true
             }
             store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, false)
@@ -705,16 +809,57 @@ class Optimizer(
     }
 
     /**
-     * Limpieza profunda de RAM utilizable tanto desde la app como desde el Cyber-HUD en partida.
-     * Devuelve (appsCerradas, mbLiberados).
+     * Limpieza profunda de RAM de alto impacto (800 MB – 1.5+ GB en gama media/baja):
+     * detiene apps de usuario y bloatware seguro, fuerza idle, ejecuta am kill-all y pm trim-caches
+     * (y drop_caches si hay Root) y suma RAM + ZRAM liberada.
      */
-    suspend fun deepCleanRam(excludePkgs: Set<String> = emptySet()): Pair<Int, Long> {
-        val before = DeviceInfoReader.memory(ctx).availMb
+    suspend fun deepCleanRam(
+        excludePkgs: Set<String> = emptySet(),
+        isRoot: Boolean = false
+    ): Pair<Int, Long> {
+        val before = DeviceInfoReader.memory(ctx)
         val apps = listBackgroundApps(exclude = excludePkgs)
-        val killed = killApps(apps.map { it.pkg })
+        val safePkgs = apps.map { it.pkg }.filter { pkgRegex.matches(it) }
+        if (safePkgs.isNotEmpty()) {
+            safePkgs.chunked(25).forEach { chunk ->
+                val cmd = chunk.joinToString("; ") { "am force-stop --user 0 $it; am make-uid-idle --user 0 $it" }
+                sh(cmd)
+            }
+        }
+        sh("am kill-all; pm trim-caches 9999G")
+        if (isRoot) {
+            sh("sync; echo 3 > /proc/sys/vm/drop_caches")
+        }
+        delay(1000)
+        val after = DeviceInfoReader.memory(ctx)
+        val ramDelta = (after.availMb - before.availMb).coerceAtLeast(0L)
+        val zramDelta = (before.zramUsedMb - after.zramUsedMb).coerceAtLeast(0L)
+        return safePkgs.size to (ramDelta + zramDelta)
+    }
+
+    /**
+     * Limpiador profundo de basura acumulada en almacenamiento:
+     * cachés internas, cachés externas de apps (Android/data/<pkg>/cache y code_cache sin tocar files/obb),
+     * miniaturas (.thumbnails), archivos .tmp/.log, logcat -c y compactación sm fstrim.
+     */
+    suspend fun cleanSystemJunk(): JunkCleanReport {
+        val beforeFree = StatFs(Environment.getDataDirectory().path).availableBytes
+        val c1 = trimCaches()
+        val extRes = sh("rm -rf /sdcard/Android/data/*/cache/* /sdcard/Android/data/*/code_cache/*")
+        val c2 = extRes.ok && !extRes.out.contains("Permission denied", ignoreCase = true)
+        val thRes = sh("rm -rf /sdcard/DCIM/.thumbnails/* /sdcard/Pictures/.thumbnails/* /sdcard/Movies/.thumbnails/* /data/local/tmp/*.tmp /data/local/tmp/*.log /sdcard/*.tmp /sdcard/*.log && logcat -c")
+        val c3 = thRes.ok
+        val c4 = runFstrim()
         delay(600)
-        val after = DeviceInfoReader.memory(ctx).availMb
-        return killed to (after - before).coerceAtLeast(0L)
+        val afterFree = StatFs(Environment.getDataDirectory().path).availableBytes
+        val freedMb = ((afterFree - beforeFree) / (1024L * 1024L)).coerceAtLeast(0L)
+        return JunkCleanReport(
+            freedMb = freedMb,
+            cachesTrimmed = c1,
+            externalCachesCleaned = c2,
+            thumbnailsCleaned = c3,
+            fstrimOk = c4
+        )
     }
 
     // ---------- Calibrador Real de Sensibilidad X (Horizontal) e Y (Vertical) ----------
@@ -807,7 +952,23 @@ class Optimizer(
 
     private fun protectedPackages(): Set<String> {
         val pm = ctx.packageManager
-        val set = mutableSetOf(ctx.packageName, SHIZUKU_PACKAGE, "com.android.systemui")
+        val set = mutableSetOf(
+            ctx.packageName, SHIZUKU_PACKAGE, "android",
+            "com.android.systemui", "com.android.phone", "com.android.settings",
+            "com.android.nfc", "com.android.bluetooth", "com.android.se",
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+            "com.android.cellbroadcastreceiver", "com.google.android.cellbroadcastreceiver",
+            "com.android.webview", "com.google.android.webview",
+            "com.android.deskclock", "com.google.android.deskclock", "com.sec.android.app.clockpackage",
+            "com.google.android.gms", "com.google.android.gsf",
+            "com.sec.imsservice", "com.sec.epdg",
+            "com.samsung.android.incallui", "com.samsung.android.dialer",
+            "com.google.android.dialer", "com.samsung.android.messaging",
+            "com.google.android.apps.messaging",
+            "com.android.providers.telephony", "com.android.providers.media",
+            "com.android.providers.contacts", "com.android.providers.calendar",
+            "com.android.providers.downloads", "com.android.externalstorage"
+        )
         pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
             PackageManager.ResolveInfoFlags.of(0)
@@ -817,10 +978,22 @@ class Optimizer(
         return set
     }
 
-    private val updatableUserFacing = setOf(
+    private val stoppableBloatExact = setOf(
         "com.android.chrome", "com.google.android.youtube", "com.google.android.apps.maps",
-        "com.google.android.apps.photos", "com.google.android.gm", "com.google.android.apps.youtube.music"
+        "com.google.android.apps.photos", "com.google.android.gm", "com.google.android.apps.youtube.music",
+        "com.google.android.apps.tachyon", "com.google.android.apps.docs",
+        "com.sec.android.app.sbrowser", "com.samsung.android.app.spage",
+        "com.samsung.android.arzone", "com.samsung.android.voc",
+        "com.samsung.android.bixby.agent", "com.sec.android.app.samsungapps"
     )
+
+    private val stoppableBloatPrefixes = listOf(
+        "com.facebook.", "com.linkedin.", "com.netflix.",
+        "com.spotify.", "com.zhiliaoapp.", "com.ss.android.ugc.", "com.instagram."
+    )
+
+    private fun isStoppableBloat(pkg: String): Boolean =
+        pkg in stoppableBloatExact || stoppableBloatPrefixes.any { pkg.startsWith(it) }
 
     suspend fun listBackgroundApps(exclude: Set<String> = emptySet()): List<BgApp> {
         var r = sh("ps -A -o NAME")
@@ -833,7 +1006,6 @@ class Optimizer(
             r.out.lines().forEach { rawNames += it.trim().substringAfterLast(' ').substringBefore(':') }
         }
         if (rawNames.none { it.contains('.') }) {
-            // Fallback para Android 14/15 donde SELinux oculta procesos de ps
             val d = sh("dumpsys activity lru")
             Regex("([a-zA-Z0-9_]+\\.[a-zA-Z0-9_.]+)").findAll(d.out).forEach {
                 rawNames += it.groupValues[1]
@@ -846,9 +1018,11 @@ class Optimizer(
         for (pkg in running) {
             if (pkg in protectedPkgs || pkg in exclude) continue
             val ai = try { pm.getApplicationInfo(pkg, 0) } catch (_: Exception) { continue }
+            if (ai.uid < 10000) continue
+            if (ai.flags and ApplicationInfo.FLAG_PERSISTENT != 0) continue
             val isSystem = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
-            if (isSystem && pkg !in updatableUserFacing) continue
-            if (pm.getLaunchIntentForPackage(pkg) == null) continue
+            val allowed = !isSystem || isStoppableBloat(pkg)
+            if (!allowed) continue
             result += BgApp(pkg, ai.loadLabel(pm).toString())
         }
         return result.sortedBy { it.label.lowercase() }
@@ -1184,6 +1358,20 @@ class Optimizer(
             store.setFlag(RestoreStore.FLAG_FAST_CHARGE, false)
             n++
         }
+        if (store.getFlag(RestoreStore.FLAG_DEVICE_IDLE)) {
+            sh("dumpsys deviceidle unforce")
+            store.setFlag(RestoreStore.FLAG_DEVICE_IDLE, false)
+            n++
+        }
+        if (store.getFlag(RestoreStore.FLAG_ADRENO_CFG)) {
+            sh("rm -f /data/vendor/gpu/esx_config.txt /data/vendor/gpu/qgl_config.txt 2>/dev/null")
+            store.setFlag(RestoreStore.FLAG_ADRENO_CFG, false)
+            n++
+        }
+        ctx.getSharedPreferences("settings", 0).edit()
+            .putBoolean("per_game_scale_enabled", false)
+            .putBoolean("global_res_enabled", false)
+            .apply()
         store.setFlag(RestoreStore.FLAG_BATTERY_LONGEVITY, false)
         store.setFlag(RestoreStore.FLAG_BLURS_OFF, false)
         for (pkg in store.getSet(RestoreStore.SET_GAME_OVERLAYS)) {

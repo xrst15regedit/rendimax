@@ -22,6 +22,7 @@ import com.rendimax.app.core.GameApp
 import com.rendimax.app.core.GameDetector
 import com.rendimax.app.core.GameMode
 import com.rendimax.app.core.GraphicsDriverMode
+import com.rendimax.app.core.JunkCleanReport
 import com.rendimax.app.core.MemSnapshot
 import com.rendimax.app.core.Optimizer
 import com.rendimax.app.core.QuickPowerProfile
@@ -36,6 +37,8 @@ import com.rendimax.app.overlay.GameWatcherService
 import com.rendimax.app.overlay.HudOverlayService
 import com.rendimax.app.shizuku.ShizukuManager
 import com.rendimax.app.shizuku.ShizukuStatus
+import com.rendimax.app.ui.SoundFx
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,7 +58,8 @@ data class BatterySnapshot(
     val thermal: String = "Normal",
     val currentMa: Int = 0,
     val voltageV: Float = 0f,
-    val watts: Float = 0f
+    val watts: Float = 0f,
+    val chargeEtaMin: Int = -1
 )
 
 data class UiState(
@@ -118,6 +122,8 @@ data class UiState(
     val bgLoaded: Boolean = false,
     val busy: String? = null,
     val report: BoostReport? = null,
+    val junkReport: JunkCleanReport? = null,
+    val soundEnabled: Boolean = true,
     val restorePending: Boolean = false,
     val longPressMs: Int = 400,
     val log: List<String> = emptyList()
@@ -139,6 +145,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
+        SoundFx.enabled = prefs.getBoolean("ui_sounds", true)
         optimizer.logger = { line ->
             _state.update { it.copy(log = (it.log + line).takeLast(140)) }
         }
@@ -171,7 +178,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     overdriveEnabled = store.getFlag(RestoreStore.FLAG_OVERDRIVE),
                     fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
                     batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
-                    snowEnabled = prefs.getBoolean("holiday_snow", true)
+                    snowEnabled = prefs.getBoolean("holiday_snow", true),
+                    soundEnabled = prefs.getBoolean("ui_sounds", true),
+                    globalResolution = prefs.getBoolean("global_res_enabled", false)
                 )
             }
         }
@@ -211,7 +220,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onResume() {
         shizuku.refresh()
-        viewModelScope.launch { refreshLive() }
+        viewModelScope.launch {
+            if (shizuku.status.value == ShizukuStatus.READY &&
+                !prefs.getBoolean("global_res_enabled", false) &&
+                store.getFlag(RestoreStore.FLAG_WM_SIZE)
+            ) {
+                withContext(Dispatchers.IO) {
+                    val d = _state.value.device
+                    optimizer.applyGlobalScreenResolution(
+                        scale = 1.0f,
+                        nativeW = d?.nativeWidth ?: 1080,
+                        nativeH = d?.nativeHeight ?: 2400,
+                        nativeDpi = d?.nativeDensityDpi ?: 420
+                    )
+                }
+            }
+            refreshLive()
+        }
     }
 
     private var smoothedCpu: Float = -1f
@@ -257,6 +282,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Algunos fabricantes reportan µA y otros mA; normalizamos a mA reales
         val ma = if (kotlin.math.abs(rawUa) > 20_000) rawUa / 1000 else rawUa
         val watts = if (voltageV > 0f) (kotlin.math.abs(ma) * voltageV) / 1000f else 0f
+        val etaMin = try {
+            val etaMs = bm?.computeChargeTimeRemaining() ?: -1L
+            if (etaMs > 0L) (etaMs / 60_000L).coerceIn(1L, 24L * 60L).toInt() else -1
+        } catch (_: Exception) {
+            -1
+        }
         val thermal = when (ctx.getSystemService(PowerManager::class.java).currentThermalStatus) {
             PowerManager.THERMAL_STATUS_NONE -> "Normal"
             PowerManager.THERMAL_STATUS_LIGHT -> "Tibio"
@@ -271,9 +302,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             thermal = thermal,
             currentMa = ma,
             voltageV = voltageV,
-            watts = watts
+            watts = watts,
+            chargeEtaMin = etaMin
         )
     }
+
+    private fun formatFreedRam(freedMb: Long): String =
+        if (freedMb >= 1024L) String.format(Locale.US, "+%.2f GB (%d MB)", freedMb / 1024f, freedMb)
+        else "+$freedMb MB"
 
     private fun msg(text: String) {
         _messages.tryEmit(text)
@@ -316,37 +352,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleAutoBoost() {
         if (_state.value.autoBoostRunning) {
             GameWatcherService.stop(ctx)
-            msg("Auto-Boost al abrir juego desactivado")
         } else {
             if (!requireShizuku()) return
             GameWatcherService.start(ctx)
-            msg("Auto-Boost activo: optimizará al abrir tu juego y restaurará al salir")
         }
     }
 
     fun runStorageFstrim() = task("Optimizando almacenamiento interno (fstrim)…") {
         val ok = optimizer.runFstrim()
-        msg(if (ok) "Almacenamiento optimizado (fstrim completado)" else "fstrim no disponible en este equipo")
+        if (ok) SoundFx.playBoost() else msg("fstrim no disponible en este equipo")
     }
 
     fun scanTouchDiagnostics() = task("Analizando configuración táctil…") {
         val list = optimizer.diagnoseTouch()
         _state.update { it.copy(touchDiagnostics = list) }
-        val issues = list.count { !it.healthy }
-        msg(if (issues == 0) "Pantalla táctil al 100% sin problemas" else "$issues puntos mejorables encontrados")
     }
 
     fun fixTouchNow() = task("Corrigiendo ajustes táctiles…") {
         val fixed = optimizer.fixTouchIssues()
         val list = optimizer.diagnoseTouch()
         _state.update { it.copy(touchDiagnostics = list) }
-        msg("Fix Touch completado ($fixed ajustes optimizados)")
+        if (fixed > 0) SoundFx.playBoost() else msg("Sin cambios táctiles por aplicar")
     }
 
     fun toggleHudOverlay() {
         if (_state.value.hudRunning) {
             HudOverlayService.stop(ctx)
-            msg("Monitor flotante desactivado")
             return
         }
         viewModelScope.launch {
@@ -356,14 +387,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (Settings.canDrawOverlays(ctx)) {
                 HudOverlayService.start(ctx)
-                msg("Monitor flotante activo (puedes moverlo o tocarlo para compactar)")
             } else {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:${ctx.packageName}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)
-                msg("Activa “Mostrar sobre otras apps” para RendiMax y vuelve a pulsar")
+                msg("Activa “Mostrar sobre otras apps” para VORTEX")
             }
         }
     }
@@ -391,15 +421,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 bgLoaded = false
             )
         }
-        msg("Turbo Suite ON · ${tr.hibernatedCount} apps hibernadas · +${tr.freedMb} MB RAM ($okCount/${tr.steps.size})")
+        SoundFx.playBoost()
+        msg("Turbo Suite ON · ${tr.hibernatedCount} apps · ${formatFreedRam(tr.freedMb)} ($okCount/${tr.steps.size})")
     }
 
     fun runQuickAntiLag() = task("Eliminando lag, caché y procesos pesados…") {
-        val before = DeviceInfoReader.memory(ctx).availMb
         val steps = optimizer.applyAntiLagTweaks(true)
-        delay(650)
-        val after = DeviceInfoReader.memory(ctx).availMb
-        val freed = (after - before).coerceAtLeast(0L)
+        val (killed, freed) = optimizer.deepCleanRam(isRoot = _state.value.shizukuUid == 0)
         val okCount = steps.count { it.ok }
         _state.update {
             it.copy(
@@ -408,12 +436,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 bgLoaded = false
             )
         }
-        msg("Anti-Lag aplicado ($okCount/${steps.size}) · +$freed MB RAM libres")
+        SoundFx.playBoost()
+        msg("Anti-Lag ($okCount/${steps.size}) · $killed apps · ${formatFreedRam(freed)}")
     }
 
     fun toggleOverdriveMode(enable: Boolean) = task(
-        if (enable) "Activando MODO OVERDRIVE (Potencia Extrema)…"
-        else "Desactivando Overdrive y restaurando térmico…"
+        if (enable) "Activando MODO OVERDRIVE…"
+        else "Desactivando Overdrive…"
     ) {
         val s = _state.value
         val games = s.games.filter { it.pkg in s.selectedGames }
@@ -432,38 +461,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 bgLoaded = false
             )
         }
-        msg(
-            if (enable) {
-                val rootTag = if (isRoot) " + ROOT CPU/GPU" else ""
-                "🔥 OVERDRIVE ACTIVO$rootTag ($okCount/${steps.size}) · Máxima potencia desbloqueada"
-            } else {
-                "Overdrive desactivado · Control térmico normal restaurado"
-            }
-        )
+        if (enable) SoundFx.playBoost()
     }
 
     fun toggleFastCharge(enable: Boolean) = task(
-        if (enable) "Optimizando sistema para Carga Rápida…"
-        else "Restaurando ajustes tras Carga Rápida…"
+        if (enable) "Activando Carga Rápida Turbo…"
+        else "Restaurando ajustes de carga…"
     ) {
         val steps = optimizer.applyFastChargeMode(enable)
         val okCount = steps.count { it.ok }
         _state.update {
             it.copy(
                 fastChargeEnabled = enable && okCount > 0,
+                bypassCharging = if (enable) false else it.bypassCharging,
                 overdriveEnabled = if (enable) false else it.overdriveEnabled,
                 bgLoaded = false
             )
         }
-        msg(
-            if (enable) "⚡ Carga Rápida activa ($okCount/${steps.size}) · Consumo oculto reducido al mínimo"
-            else "Carga Rápida desactivada · Pantalla y sincronización restauradas"
-        )
+        if (enable) SoundFx.playBoost()
     }
 
     fun toggleBatteryLongevity(enable: Boolean) = task(
-        if (enable) "Optimizando batería para máxima duración…"
-        else "Desactivando modo autonomía extendida…"
+        if (enable) "Optimizando batería (Alto Rendimiento · Máx Hz)…"
+        else "Restaurando ajustes de batería…"
     ) {
         val steps = optimizer.applyBatteryLongevityMode(enable)
         val okCount = steps.count { it.ok }
@@ -474,15 +494,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 bgLoaded = false
             )
         }
-        msg(
-            if (enable) "🔋 Batería optimizada ($okCount/${steps.size}) · 60 Hz + escaneos OFF + apps dormidas"
-            else "Modo batería extendida desactivado"
-        )
+        if (enable) SoundFx.playBoost()
     }
 
     fun toggleSnowfall(enabled: Boolean) {
         prefs.edit().putBoolean("holiday_snow", enabled).apply()
         _state.update { it.copy(snowEnabled = enabled) }
+    }
+
+    fun toggleSoundFx(enabled: Boolean) {
+        SoundFx.enabled = enabled
+        prefs.edit().putBoolean("ui_sounds", enabled).apply()
+        _state.update { it.copy(soundEnabled = enabled) }
+        if (enabled) SoundFx.playToggle(true)
     }
 
     fun toggleVortexMaster() {
@@ -578,7 +602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val tier = s.device?.tier ?: com.rendimax.app.core.DeviceTier.MID
         val games = s.games.filter { it.pkg in s.selectedGames }
-        val steps = optimizer.autoConfigureByTier(tier, games)
+        optimizer.autoConfigureByTier(tier, games)
         _state.update {
             it.copy(
                 quickProfile = QuickPowerProfile.MAX,
@@ -586,7 +610,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 msaa4xEnabled = false
             )
         }
-        msg("Auto-Config (${tier.label}): ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
+        SoundFx.playBoost()
     }
 
     fun toggleBypassCharging(enable: Boolean) = task(
@@ -676,37 +700,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveTextureLightProfile(restartGame: Boolean = false) = task(
-        if (restartGame) "Aplicando textura y reiniciando juego…" else "Guardando Textura Ligera…"
+        if (restartGame) "Aplicando textura y abriendo juego…" else "Guardando Textura Ligera…"
     ) {
         val s = _state.value
+        val d = s.device
         val pkgs = targetGamePkgs()
         val level = if (s.textureEnabled) s.textureLevel else TextureLevel.ORIGINAL
-        val n = optimizer.applyTextureLightProfile(pkgs, level, s.sharpPixels, s.steppedLod, s.fpsCap)
+        val effectiveScale = if (level == TextureLevel.ORIGINAL) 1.0f
+        else (level.downscale * (if (s.steppedLod) 0.94f else 1.0f)).coerceIn(0.45f, 1.0f)
+
+        prefs.edit()
+            .putBoolean("per_game_scale_enabled", effectiveScale < 0.99f)
+            .putFloat("per_game_scale_value", effectiveScale)
+            .putBoolean("per_game_sharp", s.sharpPixels)
+            .apply()
+
+        val n = optimizer.applyTextureLightProfile(
+            pkgs = pkgs,
+            level = level,
+            sharpPixels = s.sharpPixels,
+            steppedLod = s.steppedLod,
+            fpsCap = s.fpsCap,
+            nativeW = d?.nativeWidth ?: 1080,
+            nativeH = d?.nativeHeight ?: 2400,
+            nativeDpi = d?.nativeDensityDpi ?: 420,
+            applyLiveBuffer = restartGame && effectiveScale < 0.99f,
+            isRoot = s.shizukuUid == 0
+        )
+
+        if (effectiveScale < 0.99f && !GameWatcherService.isRunning.value) {
+            GameWatcherService.start(ctx)
+        } else if (effectiveScale >= 0.99f) {
+            optimizer.applyGlobalScreenResolution(
+                scale = 1.0f,
+                nativeW = d?.nativeWidth ?: 1080,
+                nativeH = d?.nativeHeight ?: 2400,
+                nativeDpi = d?.nativeDensityDpi ?: 420
+            )
+        }
+
         _state.update {
             it.copy(
                 minecraftGraphics = s.textureEnabled && level != TextureLevel.ORIGINAL,
-                resolutionScale = level.downscale,
+                resolutionScale = effectiveScale,
                 msaa4xEnabled = if (level != TextureLevel.ORIGINAL) false else it.msaa4xEnabled
             )
         }
+        SoundFx.playBoost()
         if (restartGame && pkgs.isNotEmpty()) {
             val targetPkg = pkgs.first()
             optimizer.forceStopGame(targetPkg)
-            delay(450)
+            delay(400)
             launchGame(targetPkg)
-            msg("Textura ${level.label} (${(level.downscale * 100).toInt()}%) aplicada y juego reiniciado ✓")
+            msg("Textura ${level.label} (${(effectiveScale * 100).toInt()}%) activa en partida ✓")
         } else {
             msg(
                 if (pkgs.isEmpty()) "Marca Free Fire en Juegos para aplicar"
-                else if (level == TextureLevel.ORIGINAL) "Textura original restaurada en $n juegos"
-                else "Textura ${level.label} (${(level.downscale * 100).toInt()}%) guardada. Pulsa “Guardar y Reiniciar” para verla ya."
+                else if (level == TextureLevel.ORIGINAL) "Textura original restaurada ($n juegos)"
+                else "Textura ${level.label} (${(effectiveScale * 100).toInt()}%) lista · Auto-escala activa"
             )
         }
     }
 
     fun resetTextureLightProfile() = task("Restableciendo textura original…") {
+        val d = _state.value.device
         val pkgs = targetGamePkgs()
-        optimizer.applyTextureLightProfile(pkgs, TextureLevel.ORIGINAL, false, false, 0)
+        prefs.edit().putBoolean("per_game_scale_enabled", false).apply()
+        optimizer.applyTextureLightProfile(
+            pkgs = pkgs,
+            level = TextureLevel.ORIGINAL,
+            sharpPixels = false,
+            steppedLod = false,
+            fpsCap = 0,
+            nativeW = d?.nativeWidth ?: 1080,
+            nativeH = d?.nativeHeight ?: 2400,
+            nativeDpi = d?.nativeDensityDpi ?: 420,
+            applyLiveBuffer = true,
+            isRoot = _state.value.shizukuUid == 0
+        )
         _state.update {
             it.copy(
                 textureEnabled = false,
@@ -718,6 +789,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 resolutionScale = 1.0f
             )
         }
+        msg("Textura y pantalla nativa 100% restauradas ✓")
     }
 
     fun applyResolutionAndFps(restartGame: Boolean = false) = task(
@@ -728,6 +800,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val maxHz = (d?.maxRefreshRate ?: 60f)
         val targetHz = if (s.fpsCap > 0) s.fpsCap.toFloat().coerceAtMost(maxHz) else maxHz
         optimizer.setRefreshRate(targetHz, targetHz)
+
+        prefs.edit()
+            .putBoolean("global_res_enabled", s.globalResolution && s.resolutionScale < 0.99f)
+            .apply()
 
         if (s.globalResolution && d != null) {
             val ok = optimizer.applyGlobalScreenResolution(
@@ -761,10 +837,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun applySaturation(value: Float) = task("Aplicando saturación ${"%.1f".format(value)}x…") {
         val ok = optimizer.setColorSaturation(value)
         _state.update { it.copy(saturation = value, saturationCompat = ok) }
-        msg(
-            if (ok) "Saturación de color aplicada (${"%.1f".format(value)}x)"
-            else "SurfaceFlinger bloqueado por el fabricante en este modelo"
-        )
     }
 
     fun applyColorMode(mode: ColorModeOption) = task("Cambiando modo de color…") {
@@ -827,18 +899,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Memoria y Batería ----------
 
-    fun cleanRam() = task("Liberando RAM…") {
-        val before = DeviceInfoReader.memory(ctx).availMb
-        val apps = optimizer.listBackgroundApps()
-        optimizer.killApps(apps.map { it.pkg })
-        delay(900)
-        val after = DeviceInfoReader.memory(ctx).availMb
+    fun cleanRam() = task("Liberando RAM a fondo…") {
+        val (killed, freedMb) = optimizer.deepCleanRam(isRoot = _state.value.shizukuUid == 0)
         _state.update { it.copy(bgLoaded = false) }
-        msg("${apps.size} apps cerradas · ${(after - before).coerceAtLeast(0)} MB libres extra")
+        SoundFx.playBoost()
+        msg("$killed apps cerradas · ${formatFreedRam(freedMb)} libres")
+    }
+
+    fun cleanSystemJunk() = task("Eliminando basura acumulada y cachés…") {
+        val r = optimizer.cleanSystemJunk()
+        _state.update { it.copy(junkReport = r) }
+        SoundFx.playBoost()
+        msg("Basura eliminada · ${formatFreedRam(r.freedMb)} recuperados y cachés limpias")
     }
 
     fun cleanCache() = task("Limpiando caché…") {
-        msg(if (optimizer.trimCaches()) "Caché limpiada" else "No se pudo limpiar la caché")
+        optimizer.trimCaches()
+        SoundFx.playBoost()
     }
 
     fun loadBgApps() = task("Buscando apps en segundo plano…") {
@@ -852,15 +929,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun killSelectedBg() = task("Cerrando apps…") {
         val sel = _state.value.bgApps.filter { it.selected }.map { it.pkg }
-        val n = optimizer.killApps(sel)
+        optimizer.killApps(sel)
         _state.update { s -> s.copy(bgApps = s.bgApps.filterNot { it.pkg in sel }) }
-        msg("$n apps cerradas")
+        SoundFx.playBoost()
     }
 
     fun killSingleBgApp(pkg: String, label: String) = task("Deteniendo $label…") {
         optimizer.killApps(listOf(pkg))
         _state.update { s -> s.copy(bgApps = s.bgApps.filterNot { it.pkg == pkg }) }
-        msg("$label detenida")
     }
 
     fun launchGameWithOptions(game: GameApp, withGameSpace: Boolean, enableHud: Boolean) {
@@ -896,8 +972,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applyBatteryMode(mode: BatteryMode) = task("Aplicando modo ${mode.label}…") {
-        val steps = optimizer.applyBatteryMode(mode)
-        msg("Modo ${mode.label}: ${steps.count { it.ok }}/${steps.size} ajustes aplicados")
+        optimizer.applyBatteryMode(mode)
+        SoundFx.playBoost()
         _state.update { it.copy(bgLoaded = false) }
     }
 

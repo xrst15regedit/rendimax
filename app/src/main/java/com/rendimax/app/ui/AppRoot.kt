@@ -1,8 +1,13 @@
 package com.rendimax.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,16 +33,17 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,15 +68,25 @@ enum class Tab(val label: String, val icon: ImageVector) {
 fun AppRoot(vm: MainViewModel) {
     val s by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    val snack = remember { SnackbarHostState() }
+    var bannerMsg by remember { mutableStateOf<String?>(null) }
+    var bannerTick by remember { mutableIntStateOf(0) }
 
+    // Cero cola: cada nuevo aviso sobrescribe al instante el anterior
     LaunchedEffect(Unit) {
-        vm.messages.collect { snack.showSnackbar(it) }
+        vm.messages.collect {
+            bannerMsg = it
+            bannerTick++
+        }
+    }
+    LaunchedEffect(bannerTick) {
+        if (bannerMsg != null) {
+            delay(2100L)
+            bannerMsg = null
+        }
     }
 
     Scaffold(
         containerColor = BgDark,
-        snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
             // Barra inferior flotante tipo cápsula (exacta al estilo Zayon)
             Box(
@@ -153,6 +169,34 @@ fun AppRoot(vm: MainViewModel) {
             }
             // Nieve festiva cristalina animada sobre toda la pantalla (no bloquea toques)
             SnowfallOverlay(enabled = s.snowEnabled)
+
+            // Banner instantáneo sin cola encima de la barra inferior
+            AnimatedVisibility(
+                visible = bannerMsg != null,
+                enter = fadeIn(tween(140)) + slideInVertically { it / 2 },
+                exit = fadeOut(tween(180)) + slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 78.dp)
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xF00B1829))
+                        .border(1.dp, IceBlue.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = bannerMsg.orEmpty(),
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 

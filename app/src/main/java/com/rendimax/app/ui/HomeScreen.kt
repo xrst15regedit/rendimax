@@ -152,26 +152,25 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             }
         }
 
-        // 2. Banner Hero Edición Navidad & Año Nuevo 2027 (artwork cristal-oro + lectura nítida)
+        // 2. Banner Hero invernal limpio con nuevo emblema V HD (sin texto navideño)
         val bannerShape = RoundedCornerShape(22.dp)
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(142.dp)
+                .height(138.dp)
                 .clip(bannerShape)
                 .border(
                     1.2.dp,
-                    Brush.linearGradient(listOf(HolidayGold.copy(alpha = 0.78f), IceBlue.copy(alpha = 0.72f), HolidayCrimson.copy(alpha = 0.45f))),
+                    Brush.linearGradient(listOf(HolidayGold.copy(alpha = 0.62f), IceBlue.copy(alpha = 0.72f), AccentViolet.copy(alpha = 0.45f))),
                     bannerShape
                 )
         ) {
             Image(
                 painter = painterResource(R.drawable.vortex_holiday_banner),
-                contentDescription = "VORTEX Navidad y Año Nuevo",
+                contentDescription = "VORTEX Banner",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Degradado oscuro suave a la izquierda para contraste impecable del texto
             Box(
                 Modifier
                     .fillMaxSize()
@@ -190,16 +189,22 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                AppLogo(Modifier.size(62.dp))
+                AppLogo(Modifier.size(64.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    PillBadge(ActiveSeason.badge, HolidayGold)
+                    Text(
+                        ActiveSeason.subtitle,
+                        color = IceBlue,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             "VORTEX",
                             color = TextPrimary,
-                            fontSize = 26.sp,
+                            fontSize = 27.sp,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 2.sp
+                            letterSpacing = 2.2.sp
                         )
                         PillBadge("v${BuildConfig.VERSION_NAME}", IceBlue)
                     }
@@ -354,31 +359,45 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                                 fontWeight = FontWeight.Black
                             )
                             Text("${s.mem.availMb} MB lib.", color = TextSecondary, fontSize = 10.sp)
+                            if (s.mem.zramTotalMb > 0L) {
+                                Text(
+                                    "ZRAM ${s.mem.zramUsedMb} MB",
+                                    color = AccentEmerald.copy(alpha = 0.85f),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.sp
+                                )
+                            }
                         }
                     }
-                    // Barra vertical luminosa
-                    Box(
+                    // Columna LED segmentada realista
+                    Column(
                         Modifier
-                            .width(12.dp)
-                            .height(86.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF172233)),
-                        contentAlignment = Alignment.BottomCenter
+                            .width(16.dp)
+                            .height(92.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom)
                     ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(s.mem.usedFraction.coerceIn(0.08f, 1f))
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (s.mem.usedPercent > 85) Brush.verticalGradient(listOf(AccentRed, AccentAmber))
-                                    else Brush.verticalGradient(listOf(Color(0xFF00F5D4), Color(0xFF38BDF8)))
-                                )
-                        )
+                        val segs = 10
+                        val activeSegs = ((s.mem.usedFraction * segs) + 0.4f).toInt().coerceIn(1, segs)
+                        for (idx in segs downTo 1) {
+                            val lit = idx <= activeSegs
+                            val segColor = when {
+                                !lit -> Color(0xFF162232)
+                                idx >= 9 -> AccentRed
+                                idx >= 7 -> AccentAmber
+                                else -> AccentEmerald
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(segColor)
+                            )
+                        }
                     }
                 }
 
-                // Columna derecha: 2 bloques (Almacenamiento + CPU)
+                // Columna derecha: 2 bloques (CPU + Disco con Limpiar Basura)
                 Column(
                     Modifier.weight(1.15f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -395,13 +414,13 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("CPU", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("CPU · ${s.cpu.cores}c", color = TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 if (s.cpu.currentMhz > 0) String.format(Locale.US, "%.2f GHz", s.cpu.currentMhz / 1000f)
                                 else "${s.cpu.usagePercent}%",
                                 color = TextPrimary,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -413,7 +432,7 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         )
                     }
 
-                    // Almacenamiento
+                    // Almacenamiento + acceso rápido Limpiar Basura
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -423,22 +442,36 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Disco", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                "${s.storage.usedPercent}%",
-                                color = TextPrimary,
+                                String.format(Locale.US, "%.1f GB lib.", s.storage.freeGb),
+                                color = AccentViolet,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         LinearProgressIndicator(
                             progress = { s.storage.usedFraction },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                            color = Color(0xFFA78BFA),
+                            color = AccentViolet,
                             trackColor = Color(0xFF172233)
                         )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .bounceClick { vm.cleanSystemJunk() }
+                                .padding(top = 6.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(
+                                "🗑 Limpiar basura ›",
+                                color = IceBlue,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
