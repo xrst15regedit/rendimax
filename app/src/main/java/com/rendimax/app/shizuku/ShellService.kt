@@ -17,9 +17,9 @@ class ShellService() : IShellService.Stub() {
 
     override fun configureTouchAmplifier(
         enabled: Boolean, areaMode: Int, sensX: Float, sensY: Float, accel: Boolean,
-        focusCx: Int, focusCy: Int, focusR: Int, screenW: Int, screenH: Int
+        antiJitter: Boolean, focusCx: Int, focusCy: Int, focusR: Int, screenW: Int, screenH: Int
     ) {
-        touchEngine.configure(enabled, areaMode, sensX, sensY, accel, focusCx, focusCy, focusR, screenW, screenH)
+        touchEngine.configure(enabled, areaMode, sensX, sensY, accel, antiJitter, focusCx, focusCy, focusR, screenW, screenH)
     }
 
     override fun setTouchAmplifierPaused(paused: Boolean) {

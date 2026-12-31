@@ -157,7 +157,9 @@ class GameWatcherService : Service() {
         if (!prefs.getBoolean("texture_layer_enabled", false)) return
         val level = runCatching { com.rendimax.app.core.TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }
             .getOrDefault(com.rendimax.app.core.TextureLevel.BLOCKS)
-        optimizer.applyGpuTextureLayer(pkg, level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false))
+        val watched = prefs.getStringSet("selected_games", emptySet()).orEmpty().toMutableSet()
+        watched += pkg
+        optimizer.applyAngleTextureProfile(watched.toList(), level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false))
     }
 
     private suspend fun restoreAfterGame() {

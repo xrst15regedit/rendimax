@@ -109,7 +109,8 @@ data class UiState(
     val colorMode: ColorModeOption = ColorModeOption.VIVID,
     val msaa4xEnabled: Boolean = false,
     val driverMode: GraphicsDriverMode = GraphicsDriverMode.DEFAULT,
-    // Textura Ligera (Gráficos Minecraft)
+    // Textura Ligera (Gráficos Minecraft vía ANGLE)
+    val angleSupported: Boolean? = null,
     val texturePreset: TexturePreset = TexturePreset.FULL_BLOCKS,
     val textureLevel: TextureLevel = TextureLevel.BLOCKS,
     val sharpPixels: Boolean = true,
@@ -212,12 +213,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 if (st == ShizukuStatus.READY) {
-                    // Al conectar Shizuku, lee propiedades privilegiadas del hardware para máxima precisión
+                    // Al conectar Shizuku, lee propiedades privilegiadas del hardware y soporte ANGLE
                     val extra = withContext(Dispatchers.IO) { DeviceInfoReader.readPrivilegedProps(shizuku) }
                     val updatedDev = withContext(Dispatchers.IO) { DeviceInfoReader.read(ctx, extra) }
+                    val angleOk = withContext(Dispatchers.IO) { optimizer.checkAngleSupport() }
                     _state.update { cur ->
                         cur.copy(
                             device = updatedDev,
+                            angleSupported = angleOk,
                             selectedHz = cur.selectedHz.coerceAtMost(updatedDev.maxRefreshRate)
                         )
                     }
@@ -850,16 +853,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-        fun resetTextureLightProfile() = task("Restableciendo textura original…") {
-        val pkgs = targetGamePkgs()
-        prefs.edit().putBoolean("texture_layer_enabled", false).putBoolean("per_game_scale_enabled", false).apply()
-        optimizer.applyTextureLightProfile(
-            pkgs = pkgs,
-            level = TextureLevel.ORIGINAL,
-            sharpPixels = false,
-            steppedLod = false,
-            fpsCap = 0
-        )
+    fun resetTextureLightProfile() = task("Restableciendo gráficos (ANGLE + Overlay)…") {
+        prefs.edit()
+            .putBoolean("texture_layer_enabled", false)
+            .putBoolean("per_game_scale_enabled", false)
+            .apply()
+        optimizer.resetAllGraphicsLayers(clearOverlays = true)
         _state.update {
             it.copy(
                 textureEnabled = false,
@@ -867,10 +866,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 texturePreset = TexturePreset.SOFT,
                 sharpPixels = false,
                 steppedLod = false,
-                minecraftGraphics = false
+                minecraftGraphics = false,
+                resolutionScale = 1.0f,
+                fpsCap = 0
             )
         }
-        msg("Textura original restaurada ✓ (reinicia el juego)")
+        msg("Gráficos restablecidos por completo ✓ (DPI intacto · reinicia el juego)")
     }
 
         fun applyResolutionAndFps(restartGame: Boolean = false) = task(
@@ -944,11 +945,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             nativeDensityDpi = d?.nativeDensityDpi ?: 420,
             manualDpWidth = if (s.sensDpiScaling) s.manualDpWidth else null
         )
-        // Mapear 50..2000% al multiplicador tactil real (0.50x..2.50x) y sincronizar con el HUD
+        // Mapear 50..2000% al multiplicador tactil real (0.50x..3.50x) y sincronizar con el HUD
         fun pctToMult(pct: Int): Float = when {
             pct <= 100 -> (pct / 100f).coerceIn(0.50f, 1.0f)
-            pct <= 400 -> (1.0f + ((pct - 100) / 300f) * 0.70f).coerceIn(1.0f, 1.70f)
-            else -> (1.70f + ((pct - 400) / 1600f) * 0.80f).coerceIn(1.70f, 2.50f)
+            pct <= 400 -> (1.0f + ((pct - 100) / 300f) * 1.00f).coerceIn(1.0f, 2.00f)
+            else -> (2.00f + ((pct - 400) / 1600f) * 1.50f).coerceIn(2.00f, 3.50f)
         }
         val multX = pctToMult(s.sensX)
         val multY = pctToMult(s.sensY)
@@ -964,10 +965,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .apply()
         val area = prefs.getInt("hud_sens_area", 2) // Der. por defecto para no afectar joystick
         val accel = prefs.getBoolean("hud_sens_accel", true)
+        val antiJitter = prefs.getBoolean("hud_sens_antijitter", true)
         val cx = prefs.getInt("hud_focus_cx", 0)
         val cy = prefs.getInt("hud_focus_cy", 0)
         val fr = prefs.getInt("hud_focus_r", 140)
-        shizuku.configureTouch(true, area, multX, multY, accel, cx, cy, fr, d?.nativeWidth ?: 1080, d?.nativeHeight ?: 2400)
+        shizuku.configureTouch(true, area, multX, multY, accel, cx, cy, fr, d?.nativeWidth ?: 1080, d?.nativeHeight ?: 2400, antiJitter = antiJitter)
         shizuku.setTouchPaused(true) // El HUD lo reanuda automáticamente al entrar al juego
         _state.update { it.copy(sensActive = res.ok, lastSensResult = res) }
         val dpiMsg = res.effectiveDpWidth?.let { " · DPI: ${it} dp" } ?: " · DPI intacto"
@@ -1049,7 +1051,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             optimizer.setAggressiveRamPolicy(true)
             optimizer.setWifiLowLatency(true)
             if (s.minecraftGraphics) {
-                optimizer.applyGpuTextureLayer(game.pkg, if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
+                optimizer.applyAngleTextureProfile(listOf(game.pkg), if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
             } else {
                 optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
             }

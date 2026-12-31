@@ -60,6 +60,9 @@ enum class TexturePreset(
     val steppedLod: Boolean
 ) {
     SOFT("Suave", TextureLevel.LIGHT, false, false),
+    PIXEL("Píxel", TextureLevel.LIGHT, true, false),
+    FLAT("Plano", TextureLevel.BLOCKS, false, false),
+    FLAT_PLAIN("Plano Liso", TextureLevel.EXTREME, false, true),
     RETRO("Retro", TextureLevel.RETRO, true, false),
     FULL_BLOCKS("Bloques Total", TextureLevel.BLOCKS, true, true),
     CUSTOM("Personalizado", TextureLevel.BLOCKS, false, false)
@@ -278,7 +281,7 @@ class Optimizer(
         return okSize
     }
 
-    // ---------- Capa GPU real de texturas 3D (OpenGL ES + Vulkan) ----------
+    // ---------- Motor REAL de Textura Ligera / Gráficos Minecraft vía Google ANGLE ----------
 
     fun pickTexturePkg(pkgs: List<String>): String? =
         pkgs.firstOrNull { it == "com.dts.freefireth" }
@@ -286,34 +289,68 @@ class Optimizer(
             ?: pkgs.firstOrNull()
 
     /**
-     * Inyecta la capa Khronos de VORTEX en el juego (sin tocar archivos del juego, sin root,
-     * sin cambiar resolucion ni DPI). El nombre del .so codifica nivel/nitidez/escalonado.
+     * Comprueba si el dispositivo trae el driver nativo Google ANGLE (OpenGL ES sobre Vulkan),
+     * necesario para transformar texturas 3D en juegos de Play Store sin Root ni modificar archivos.
      */
-    suspend fun applyGpuTextureLayer(pkg: String, level: TextureLevel, sharp: Boolean, stepped: Boolean): Boolean {
-        if (!pkgRegex.matches(pkg)) return false
-        if (level == TextureLevel.ORIGINAL) return clearGpuTextureLayer()
-        val n = when (level) {
-            TextureLevel.LIGHT -> 1
-            TextureLevel.RETRO -> 2
-            TextureLevel.BLOCKS -> 3
-            else -> 4
+    suspend fun checkAngleSupport(): Boolean {
+        val prop = shell.exec("getprop ro.gfx.angle.supported").out.trim().lowercase(Locale.US)
+        if (prop == "true" || prop == "1") return true
+        val probe = shell.exec(
+            "ls /vendor/lib64/egl/libGLESv2_angle.so /system/lib64/egl/libGLESv2_angle.so 2>/dev/null || " +
+                "pm list packages 2>/dev/null | grep -i angle"
+        ).out.trim()
+        return probe.isNotEmpty()
+    }
+
+    /**
+     * Motor real Google ANGLE (técnica verificada de Vyron Core y Zayon):
+     * Activa el driver ANGLE en los juegos seleccionados y aplica los flags oficiales `FeaturesVk`
+     * (`forceTextureLodOffset1..4`, `forceNearestFiltering`, `forceNearestMipFiltering`).
+     * Funciona en Android 14/15 retail (`ro.debuggable=0`), SIN Root, SIN `set-debug-app`,
+     * SIN tocar archivos del juego y SIN tocar el DPI.
+     */
+    suspend fun applyAngleTextureProfile(
+        pkgs: List<String>,
+        level: TextureLevel,
+        sharp: Boolean,
+        stepped: Boolean
+    ): Boolean {
+        val safePkgs = pkgs.filter { pkgRegex.matches(it) }.distinct()
+        if (safePkgs.isEmpty()) return false
+        if (level == TextureLevel.ORIGINAL) {
+            return resetAllGraphicsLayers(clearOverlays = false)
         }
-        val tag = "l${n}_s${if (sharp) 1 else 0}_d${if (stepped) 1 else 0}"
-        val so = "libVkLayer_vortex_$tag.so"
-        val vk = "VK_LAYER_VORTEX_$tag"
-        val a = sh("am set-debug-app --persistent $pkg").ok
-        val cmds = listOf(
-            "settings put global enable_gpu_debug_layers 1",
-            "settings put global gpu_debug_app $pkg",
-            "settings put global gpu_debug_layer_app ${ctx.packageName}",
-            "settings put global gpu_debug_layers_gles $so",
-            "settings put global gpu_debug_layers $vk"
-        )
-        var ok = a
-        for (c in cmds) ok = sh(c).ok && ok
-        store.setFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER, true)
+
+        val lodFlag = when (level) {
+            TextureLevel.LIGHT -> "forceTextureLodOffset1"
+            TextureLevel.RETRO -> "forceTextureLodOffset2"
+            TextureLevel.BLOCKS -> "forceTextureLodOffset3"
+            TextureLevel.EXTREME -> "forceTextureLodOffset4"
+            TextureLevel.ORIGINAL -> ""
+        }
+        val features = buildList {
+            if (lodFlag.isNotEmpty()) add(lodFlag)
+            if (sharp) add("forceNearestFiltering")
+            if (stepped) add("forceNearestMipFiltering")
+        }.joinToString(":")
+
+        // Limpiar cualquier resto antiguo de gpu_debug_layers / set-debug-app para evitar conflictos
+        clearGpuTextureLayer(force = true)
+
+        val pkgCsv = safePkgs.joinToString(",")
+        val valCsv = safePkgs.joinToString(",") { "angle" }
+
+        val r1 = sh("settings put global angle_gl_driver_selection_pkgs $pkgCsv")
+        val r2 = sh("settings put global angle_gl_driver_selection_values $valCsv")
+        val r3 = sh("setprop debug.angle.feature_overrides_enabled $features")
+        val ok = r1.ok && r2.ok && r3.ok
+        if (ok) store.setFlag(RestoreStore.FLAG_ANGLE_TEXTURE, true)
         return ok
     }
+
+    /** Compatibilidad: delega al motor real ANGLE para un único paquete. */
+    suspend fun applyGpuTextureLayer(pkg: String, level: TextureLevel, sharp: Boolean, stepped: Boolean): Boolean =
+        applyAngleTextureProfile(listOf(pkg), level, sharp, stepped)
 
     suspend fun clearGpuTextureLayer(force: Boolean = false): Boolean {
         if (!force && !store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER)) return true
@@ -325,6 +362,37 @@ class Optimizer(
         )
         store.setFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER, false)
         return r.ok
+    }
+
+    /**
+     * Botón "Restablecer Gráficos" de 1 toque (estilo Vyron Core):
+     * Limpia el driver ANGLE, los flags `debug.angle.feature_overrides_enabled`, cualquier resto de
+     * `gpu_debug_layers` (incluso de otras apps como Zayon/Vyron) y opcionalmente `game_overlay`,
+     * dejando el DPI del usuario 100% intacto.
+     */
+    suspend fun resetAllGraphicsLayers(clearOverlays: Boolean = true): Boolean {
+        val r1 = sh(
+            "settings delete global angle_gl_driver_selection_pkgs; " +
+                "settings delete global angle_gl_driver_selection_values; " +
+                "setprop debug.angle.feature_overrides_enabled \"\""
+        )
+        clearGpuTextureLayer(force = true)
+        store.setFlag(RestoreStore.FLAG_ANGLE_TEXTURE, false)
+        if (clearOverlays) {
+            for (pkg in store.getSet(RestoreStore.SET_GAME_OVERLAYS)) {
+                sh("device_config delete game_overlay $pkg")
+                sh("cmd game downscale disable $pkg")
+            }
+            store.clearSet(RestoreStore.SET_GAME_OVERLAYS)
+        }
+        return r1.ok
+    }
+
+    /** Bloqueo rápido de rotación automática (desde el HUD en juego). */
+    suspend fun setRotationLock(lock: Boolean): Boolean {
+        val ok = putSetting("system", "accelerometer_rotation", if (lock) "0" else "1")
+        if (ok) store.setFlag(RestoreStore.FLAG_ROTATION_LOCK, lock)
+        return ok
     }
 
     /**
@@ -451,10 +519,10 @@ class Optimizer(
         applyLiveBuffer: Boolean = false,
         isRoot: Boolean = false
     ): Int {
-        // Sin wm size, sin wm density, sin downscale: solo texturas 3D con mipmaps cambian.
-        val safe = pkgs.filter { pkgRegex.matches(it) }
+        // Motor ANGLE real: 0% cambio de DPI ni wm size; solo transforma texturas 3D con mipmaps.
+        val safe = pkgs.filter { pkgRegex.matches(it) }.distinct()
         if (level == TextureLevel.ORIGINAL) {
-            clearGpuTextureLayer(force = true)
+            resetAllGraphicsLayers(clearOverlays = false)
             return safe.size
         }
         putSetting("secure", "game_auto_temperature_control", "0")
@@ -462,8 +530,8 @@ class Optimizer(
         setDisableWindowBlurs(true)
         for (p in safe) setGameMode(p, GameMode.PERFORMANCE)
         if (fpsCap > 0 && safe.isNotEmpty()) applyGameGraphicsIntervention(safe, 1.0f, fpsCap)
-        val target = pickTexturePkg(safe) ?: return 0
-        return if (applyGpuTextureLayer(target, level, sharpPixels, steppedLod)) safe.size else 0
+        if (safe.isEmpty()) return 0
+        return if (applyAngleTextureProfile(safe, level, sharpPixels, steppedLod)) safe.size else 0
     }
     /** Desactiva desenfoques (blurs) de ventanas del sistema para liberar GPU en One UI / HyperOS. */
     suspend fun setDisableWindowBlurs(disable: Boolean): Boolean {
@@ -1493,8 +1561,8 @@ class Optimizer(
         if (dns != DnsPreset.AUTO) step("DNS Privado (${dns.label})") { setPrivateDns(dns) }
         if (pkgs.isNotEmpty()) {
             if (minecraftGraphics) {
-                step("Gráficos Minecraft 3D (capa GPU real)") {
-                    pickTexturePkg(pkgs)?.let { applyGpuTextureLayer(it, TextureLevel.BLOCKS, true, true) } ?: false
+                step("Gráficos Minecraft 3D (motor ANGLE real)") {
+                    applyAngleTextureProfile(pkgs, TextureLevel.BLOCKS, true, true)
                 }
             } else {
                 step("Modo de juego ${gameMode.label} (${pkgs.size} juegos)") {
@@ -1620,8 +1688,12 @@ class Optimizer(
             store.setFlag(RestoreStore.FLAG_DEVICE_IDLE, false)
             n++
         }
-        if (!keepDpi && store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER)) {
-            clearGpuTextureLayer()
+        if (!keepDpi && (store.getFlag(RestoreStore.FLAG_GPU_TEXTURE_LAYER) || store.getFlag(RestoreStore.FLAG_ANGLE_TEXTURE))) {
+            resetAllGraphicsLayers(clearOverlays = false)
+            n++
+        }
+        if (store.getFlag(RestoreStore.FLAG_ROTATION_LOCK)) {
+            store.setFlag(RestoreStore.FLAG_ROTATION_LOCK, false)
             n++
         }
         if (store.getFlag(RestoreStore.FLAG_ADRENO_CFG)) {

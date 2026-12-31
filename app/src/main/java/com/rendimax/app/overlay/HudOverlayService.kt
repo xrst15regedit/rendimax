@@ -111,6 +111,7 @@ class HudOverlayService : Service() {
     private var crosshairColorIdx = 0
     private var crosshairSize = 50
     private var crosshairThickness = 50
+    private var crosshairOpacity = 100
 
     private val crosshairColors = listOf(
         Color.parseColor("#FFFFFF"),
@@ -121,9 +122,10 @@ class HudOverlayService : Service() {
         Color.parseColor("#EC4899")
     )
 
-    // Estado Sensibilidad (0.50 .. 2.00)
+    // Estado Sensibilidad (0.50 .. 5.00) + Anti-Jitter
     private var sensEnabled = false
     private var touchAccel = false
+    private var antiJitter = true
     private var sensAreaIdx = 1 // 0=Izq, 1=Todo, 2=Der, 3=Enfoque
     private var hudSensX = 1.00f
     private var hudSensY = 1.00f
@@ -144,6 +146,7 @@ class HudOverlayService : Service() {
     // Toggles y estado en vivo
     private var dndActive = false
     private var showTouchesActive = false
+    private var rotationLocked = false
     private var maxHzMode = true
     private var antiLagActive = false
     private var liveResScale = 1.0f
@@ -862,6 +865,9 @@ class HudOverlayService : Service() {
         left.addView(makeToggleCard("Aceleración táctil", "Más rápido = más lejos", touchAccel) {
             touchAccel = !touchAccel; openSubPanel(SubPanel.SENSITIVITY)
         })
+        left.addView(makeToggleCard("Filtro Anti-Jitter", "Quita temblor al apuntar (alta sens.)", antiJitter) {
+            antiJitter = !antiJitter; openSubPanel(SubPanel.SENSITIVITY)
+        })
 
         // Selector de área: Izq. | Todo | Der. | Enfoque
         val areaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(4)) }
@@ -949,13 +955,13 @@ class HudOverlayService : Service() {
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
                 setOnClickListener {
                     SoundFx.playClick()
-                    val nv = (getVal() - 0.05f).coerceIn(0.50f, 2.50f)
+                    val nv = (getVal() - 0.05f).coerceIn(0.50f, 5.00f)
                     setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
                     seek.progress = ((nv - 0.50f) * 100).roundToInt()
                 }
             }
             seek = SeekBar(this).apply {
-                max = 200; progress = ((getVal() - 0.50f) * 100).roundToInt().coerceIn(0, 200)
+                max = 450; progress = ((getVal() - 0.50f) * 100).roundToInt().coerceIn(0, 450)
                 progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
                 thumbTintList = ColorStateList.valueOf(Color.WHITE)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -974,7 +980,7 @@ class HudOverlayService : Service() {
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
                 setOnClickListener {
                     SoundFx.playClick()
-                    val nv = (getVal() + 0.05f).coerceIn(0.50f, 2.50f)
+                    val nv = (getVal() + 0.05f).coerceIn(0.50f, 5.00f)
                     setVal(nv); valTxt.text = String.format(Locale.US, "%.2f", nv)
                     seek.progress = ((nv - 0.50f) * 100).roundToInt()
                 }
@@ -1013,35 +1019,40 @@ class HudOverlayService : Service() {
         }
         sub.addView(statusBtn)
 
-        val stylesRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(6)) }
-        listOf("● Punto", "✚ Cruz", "◎ Círculo", "⊕ Táctica").forEachIndexed { idx, name ->
-            stylesRow.addView(TextView(this).apply {
-                text = name; gravity = Gravity.CENTER
-                setTextColor(if (crosshairStyle == idx) Color.parseColor("#05131E") else Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
-                background = boxBg(if (crosshairStyle == idx) "#7DD3FC" else "#101B2B", "#2B4666", 10)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
-                setOnClickListener {
-                    crosshairStyle = idx
-                    crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness)
-                    openSubPanel(SubPanel.CROSSHAIR)
-                }
-            })
+        val styles = listOf("● Punto", "✚ Cruz", "◎ Círculo", "⊕ Táctica", "◇ Diamante", "✛ Precisión")
+        for (rowIdx in 0..1) {
+            val stylesRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(2)) }
+            for (c in 0..2) {
+                val idx = rowIdx * 3 + c
+                val name = styles[idx]
+                stylesRow.addView(TextView(this).apply {
+                    text = name; gravity = Gravity.CENTER
+                    setTextColor(if (crosshairStyle == idx) Color.parseColor("#05131E") else Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.DEFAULT_BOLD
+                    background = boxBg(if (crosshairStyle == idx) "#7DD3FC" else "#101B2B", "#2B4666", 10)
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                    setOnClickListener {
+                        crosshairStyle = idx
+                        crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
+                        openSubPanel(SubPanel.CROSSHAIR)
+                    }
+                })
+            }
+            sub.addView(stylesRow)
         }
-        sub.addView(stylesRow)
 
-        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(8)) }
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(6)) }
         crosshairColors.forEachIndexed { idx, col ->
             colorRow.addView(View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL; setColor(col)
                     if (crosshairColorIdx == idx) setStroke(dp(3), Color.WHITE)
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { setMargins(dp(6), 0, dp(6), 0) }
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { setMargins(dp(6), 0, dp(6), 0) }
                 setOnClickListener {
                     crosshairColorIdx = idx
-                    crosshairView?.updateConfig(crosshairStyle, col, crosshairSize, crosshairThickness)
+                    crosshairView?.updateConfig(crosshairStyle, col, crosshairSize, crosshairThickness, crosshairOpacity)
                     openSubPanel(SubPanel.CROSSHAIR)
                 }
             })
@@ -1055,14 +1066,40 @@ class HudOverlayService : Service() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
                     crosshairSize = p + 10
-                    crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness)
+                    crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
-        sub.addView(TextView(this).apply { text = "Tamaño"; setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f) })
-        sub.addView(szSeek)
+        val opSeek = SeekBar(this).apply {
+            max = 80; progress = (crosshairOpacity - 20).coerceIn(0, 80)
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
+                    crosshairOpacity = p + 20
+                    crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        val sliderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val szCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply { text = "Tamaño"; setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f) })
+            addView(szSeek)
+        }
+        val opCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(context).apply { text = "Opacidad"; setTextColor(Color.parseColor("#94A3B8")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f) })
+            addView(opSeek)
+        }
+        sliderRow.addView(szCol); sliderRow.addView(opCol)
+        sub.addView(sliderRow)
     }
 
     private fun buildResolutionSubPanel(sub: LinearLayout) {
@@ -1072,7 +1109,7 @@ class HudOverlayService : Service() {
         val enabledNow = prefs.getBoolean("texture_layer_enabled", false)
 
         sub.addView(TextView(this).apply {
-            text = "TEXTURA 3D MINECRAFT · 0% cambio de DPI y resolución"
+            text = "TEXTURA 3D MINECRAFT (MOTOR ANGLE) · 0% cambio de DPI"
             setTextColor(Color.parseColor("#7DD3FC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f); typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(4))
         })
@@ -1118,24 +1155,46 @@ class HudOverlayService : Service() {
             }
         }
 
-        sub.addView(TextView(this).apply {
-            text = "↻  Aplicar textura y reiniciar juego"; gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
+        val texActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+        }
+        texActionsRow.addView(TextView(this).apply {
+            text = "↺ Restablecer"; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#101B2B", "#64748B", 10)
+            setPadding(dp(8), dp(9), dp(8), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply { rightMargin = dp(4) }
+            setOnClickListener {
+                SoundFx.playClick()
+                prefs.edit().putBoolean("texture_layer_enabled", false).apply()
+                scope.launch {
+                    if (!ensureShizukuReady()) return@launch
+                    optimizer.resetAllGraphicsLayers(clearOverlays = true)
+                    showHudFeedback("Gráficos restablecidos (ANGLE limpio) ✓")
+                    handler.post { openSubPanel(SubPanel.RESOLUTION) }
+                }
+            }
+        })
+        texActionsRow.addView(TextView(this).apply {
+            text = "↻ Aplicar textura y reiniciar juego"; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.DEFAULT_BOLD
             background = boxBg("#34D399", "#A7F3D0", 10)
             setPadding(dp(8), dp(9), dp(8), dp(9))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.45f).apply { leftMargin = dp(4) }
             setOnClickListener {
                 SoundFx.playBoost()
-                relaunchWith { pkgs, target ->
+                relaunchWith { pkgs, _ ->
                     val on = prefs.getBoolean("texture_layer_enabled", false)
                     val level = if (on) runCatching { com.rendimax.app.core.TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }
                         .getOrDefault(com.rendimax.app.core.TextureLevel.BLOCKS) else com.rendimax.app.core.TextureLevel.ORIGINAL
                     optimizer.applyTextureLightProfile(
-                        listOf(target), level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false), 0
+                        pkgs, level, prefs.getBoolean("texture_sharp", true), prefs.getBoolean("texture_stepped", false), 0
                     )
                 }
             }
         })
+        sub.addView(texActionsRow)
 
         sub.addView(TextView(this).apply {
             text = "RESOLUCIÓN INTERNA DEL JUEGO (sin tocar DPI)"
@@ -1184,6 +1243,15 @@ class HudOverlayService : Service() {
                 handler.post { openSubPanel(SubPanel.SETTINGS) }
             }
         })
+        row.addView(makeHexButton("🔒", "Rotación", rotationLocked) {
+            scope.launch {
+                if (!ensureShizukuReady()) return@launch
+                rotationLocked = !rotationLocked
+                optimizer.setRotationLock(rotationLocked)
+                showHudFeedback(if (rotationLocked) "Rotación bloqueada ✓" else "Rotación automática restaurada")
+                handler.post { openSubPanel(SubPanel.SETTINGS) }
+            }
+        })
         row.addView(makeHexButton("⏻", "Apagar HUD", false) { stopSelf() })
         sub.addView(row)
     }
@@ -1192,7 +1260,7 @@ class HudOverlayService : Service() {
         if (crosshairEnabled) {
             if (crosshairView == null) {
                 val view = CrosshairCanvasView(this).apply {
-                    updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness)
+                    updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
                 }
                 val lp = WindowManager.LayoutParams(
                     dp(84), dp(84),
@@ -1269,7 +1337,12 @@ class HudOverlayService : Service() {
         ringView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         editBar?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         val s = shizuku
-        CoroutineScope(Dispatchers.IO).launch { s.configureTouch(false, 1, 1f, 1f, false, 0, 0, 0, 0, 0) }
+        val opt = optimizer
+        val unlockRot = rotationLocked
+        CoroutineScope(Dispatchers.IO).launch {
+            s.configureTouch(false, 1, 1f, 1f, false, 0, 0, 0, 0, 0, antiJitter = false)
+            if (unlockRot) opt.setRotationLock(false)
+        }
         running = false
         _isRunning.value = false
         scope.cancel()
@@ -1510,10 +1583,11 @@ class HudOverlayService : Service() {
         private var color = Color.WHITE
         private var sizeVal = 50
         private var thickVal = 50
+        private var opacityVal = 100
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
-        fun updateConfig(st: Int, col: Int, sz: Int, th: Int) {
-            style = st; color = col; sizeVal = sz; thickVal = th; invalidate()
+        fun updateConfig(st: Int, col: Int, sz: Int, th: Int, op: Int = 100) {
+            style = st; color = col; sizeVal = sz; thickVal = th; opacityVal = op.coerceIn(20, 100); invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1522,6 +1596,7 @@ class HudOverlayService : Service() {
             val d = resources.displayMetrics.density
             val scale = 0.55f + (sizeVal / 100f) * 1.15f
             paint.color = color
+            paint.alpha = (opacityVal * 255 / 100).coerceIn(40, 255)
             paint.strokeWidth = (1.4f + (thickVal / 100f) * 2.2f) * d
             when (style) {
                 0 -> { paint.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, 3.5f * d * scale, paint) }
@@ -1537,7 +1612,7 @@ class HudOverlayService : Service() {
                     paint.style = Paint.Style.STROKE; canvas.drawCircle(cx, cy, 10f * d * scale, paint)
                     paint.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, 2.2f * d * scale, paint)
                 }
-                else -> {
+                3 -> {
                     paint.style = Paint.Style.STROKE
                     val arm = 13f * d * scale; val gap = 4.5f * d * scale
                     canvas.drawCircle(cx, cy, 7.5f * d * scale, paint)
@@ -1545,6 +1620,24 @@ class HudOverlayService : Service() {
                     canvas.drawLine(cx + gap, cy, cx + arm, cy, paint)
                     canvas.drawLine(cx, cy - arm, cx, cy - gap, paint)
                     canvas.drawLine(cx, cy + gap, cx, cy + arm, paint)
+                }
+                4 -> {
+                    paint.style = Paint.Style.STROKE
+                    val r = 9.5f * d * scale
+                    val path = Path().apply {
+                        moveTo(cx, cy - r); lineTo(cx + r, cy); lineTo(cx, cy + r); lineTo(cx - r, cy); close()
+                    }
+                    canvas.drawPath(path, paint)
+                    paint.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, 2.0f * d * scale, paint)
+                }
+                else -> {
+                    paint.style = Paint.Style.STROKE
+                    val arm = 14f * d * scale; val gap = 2.5f * d * scale
+                    canvas.drawLine(cx - arm, cy, cx - gap, cy, paint)
+                    canvas.drawLine(cx + gap, cy, cx + arm, cy, paint)
+                    canvas.drawLine(cx, cy - arm, cx, cy - gap, paint)
+                    canvas.drawLine(cx, cy + gap, cx, cy + arm, paint)
+                    paint.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, 1.8f * d * scale, paint)
                 }
             }
         }
@@ -1556,6 +1649,7 @@ class HudOverlayService : Service() {
         val p = getSharedPreferences("settings", 0)
         sensEnabled = p.getBoolean("hud_sens_on", false)
         touchAccel = p.getBoolean("hud_sens_accel", false)
+        antiJitter = p.getBoolean("hud_sens_antijitter", true)
         sensAreaIdx = p.getInt("hud_sens_area", 1)
         hudSensX = p.getFloat("hud_sens_x", 1.0f)
         hudSensY = p.getFloat("hud_sens_y", 1.0f)
@@ -1568,6 +1662,7 @@ class HudOverlayService : Service() {
         getSharedPreferences("settings", 0).edit()
             .putBoolean("hud_sens_on", sensEnabled)
             .putBoolean("hud_sens_accel", touchAccel)
+            .putBoolean("hud_sens_antijitter", antiJitter)
             .putInt("hud_sens_area", sensAreaIdx)
             .putFloat("hud_sens_x", hudSensX)
             .putFloat("hud_sens_y", hudSensY)
@@ -1592,7 +1687,7 @@ class HudOverlayService : Service() {
 
     private fun pushTouchConfig() {
         scope.launch {
-            shizuku.configureTouch(sensEnabled, sensAreaIdx, hudSensX, hudSensY, touchAccel, focusCx, focusCy, focusR, screenW, screenH)
+            shizuku.configureTouch(sensEnabled, sensAreaIdx, hudSensX, hudSensY, touchAccel, focusCx, focusCy, focusR, screenW, screenH, antiJitter = antiJitter)
             shizuku.setTouchPaused(panelOpen || focusEditing || !gameInFg)
         }
     }

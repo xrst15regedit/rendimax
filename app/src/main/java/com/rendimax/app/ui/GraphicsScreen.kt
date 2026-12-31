@@ -190,32 +190,53 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Comparador interactivo ANTES / DESPUÉS arrastrable con el dedo (exacto a Captura 2!)
+        // Indicador real de soporte Google ANGLE (sin Root, funciona en juegos Play Store)
+        val (angleTxt, angleCol) = when (s.angleSupported) {
+            true -> "Motor Google ANGLE compatible ✓ · Texturas 3D reales sin Root" to AccentEmerald
+            false -> "ANGLE no detectado en este equipo · Usa Modo Ligero si no cambia" to AccentAmber
+            null -> "Motor Google ANGLE · Conecta Shizuku para verificar soporte" to IceBlue
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(angleCol.copy(alpha = 0.13f))
+                .border(1.dp, angleCol.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(angleTxt, color = angleCol, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        // Comparador interactivo ANTES / DESPUÉS arrastrable con el dedo
         TextureBeforeAfterPreview(
             level = s.textureLevel,
-            sharpPixels = s.sharpPixels
+            sharpPixels = s.sharpPixels,
+            steppedLod = s.steppedLod
         )
 
-        // PRESET RÁPIDO
-        Text("PRESET RÁPIDO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        val presets = TexturePreset.entries
-        SegmentedSelector(
-            options = presets.map { it.label },
-            selectedIndex = presets.indexOf(s.texturePreset).coerceAtLeast(0),
-            onSelect = { idx ->
-                val p = presets[idx]
-                vm.updateTextureDraft(
-                    preset = p,
-                    level = p.level,
-                    sharp = p.sharpPixels,
-                    stepped = p.steppedLod,
-                    enabled = true
+        // PRESET RÁPIDO (6 presets reales ANGLE estilo Vyron Core + Zayon)
+        Text("PRESET RÁPIDO (ANGLE)", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TexturePreset.entries.forEach { p ->
+                FilterChip(
+                    selected = s.texturePreset == p,
+                    onClick = {
+                        vm.updateTextureDraft(
+                            preset = p,
+                            level = p.level,
+                            sharp = p.sharpPixels,
+                            stepped = p.steppedLod,
+                            enabled = true
+                        )
+                    },
+                    label = { Text(p.label, fontSize = 11.5.sp) }
                 )
             }
-        )
+        }
 
         // Detalle de Textura (5 pasos: Original -> Ligero -> Retro -> Bloques -> Extremo)
         val levels = TextureLevel.entries
@@ -274,18 +295,18 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = vm::resetTextureLightProfile,
-                modifier = Modifier.weight(0.85f).height(46.dp),
+                modifier = Modifier.weight(1.05f).height(46.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
                 Icon(Icons.Filled.Refresh, null, tint = TextPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.size(4.dp))
-                Text("Original", color = TextPrimary, fontSize = 12.sp)
+                Text("Restablecer", color = TextPrimary, fontSize = 12.sp)
             }
             PrimaryButton(
                 text = "Guardar",
                 height = 46.dp,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(0.95f),
                 onClick = { vm.saveTextureLightProfile(restartGame = false) }
             )
         }
@@ -368,7 +389,7 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
 
 /** Comparador interactivo arrastrable ANTES | DESPUÉS de muro de ladrillos y suelo estilo Minecraft. */
 @Composable
-private fun TextureBeforeAfterPreview(level: TextureLevel, sharpPixels: Boolean) {
+private fun TextureBeforeAfterPreview(level: TextureLevel, sharpPixels: Boolean, steppedLod: Boolean = false) {
     var split by remember { mutableFloatStateOf(0.5f) }
     val shape = RoundedCornerShape(16.dp)
 
@@ -447,6 +468,10 @@ private fun TextureBeforeAfterPreview(level: TextureLevel, sharpPixels: Boolean)
                 }
                 if (!sharpPixels && level != TextureLevel.ORIGINAL) {
                     drawRect(Color(0x33101822), Offset(splitX, 0f), Size(w - splitX, h))
+                }
+                if (steppedLod && level != TextureLevel.ORIGINAL) {
+                    drawLine(Color(0x557DD3FC), Offset(splitX, h * 0.52f), Offset(w, h * 0.52f), strokeWidth = 1.5.dp.toPx())
+                    drawLine(Color(0x447DD3FC), Offset(splitX, h * 0.74f), Offset(w, h * 0.74f), strokeWidth = 1.5.dp.toPx())
                 }
             }
 

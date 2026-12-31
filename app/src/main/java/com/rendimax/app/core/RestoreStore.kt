@@ -74,6 +74,8 @@ class RestoreStore(ctx: Context) {
         const val FLAG_DEVICE_IDLE = "device_idle"
         const val FLAG_ADRENO_CFG = "adreno_cfg"
         const val FLAG_GPU_TEXTURE_LAYER = "gpu_texture_layer"
+        const val FLAG_ANGLE_TEXTURE = "angle_texture"
+        const val FLAG_ROTATION_LOCK = "rotation_lock"
         const val FLAG_COOL_MODE = "cool_mode"
     }
 }

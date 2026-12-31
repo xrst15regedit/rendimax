@@ -28,6 +28,7 @@ class TouchAmplifierEngine {
     @Volatile private var sensX = 1f
     @Volatile private var sensY = 1f
     @Volatile private var accel = false
+    @Volatile private var antiJitter = false
     @Volatile private var fcx = 0
     @Volatile private var fcy = 0
     @Volatile private var fr = 0
@@ -51,10 +52,11 @@ class TouchAmplifierEngine {
 
     @Synchronized
     fun configure(
-        en: Boolean, area: Int, x: Float, y: Float, acc: Boolean,
+        en: Boolean, area: Int, x: Float, y: Float, acc: Boolean, jitterFilter: Boolean,
         cx: Int, cy: Int, r: Int, w: Int, h: Int
     ) {
-        areaMode = area; sensX = x.coerceIn(0.3f, 4f); sensY = y.coerceIn(0.3f, 4f); accel = acc
+        areaMode = area; sensX = x.coerceIn(0.3f, 5f); sensY = y.coerceIn(0.3f, 5f); accel = acc
+        antiJitter = jitterFilter
         fcx = cx; fcy = cy; fr = r; sw = w; sh = h
         enabled = en
         if (en) start() else stop()
@@ -154,7 +156,18 @@ class TouchAmplifierEngine {
         if (!known[id]) { initPointer(ev, i); amp[id] = false; return }
         val x = ev.getX(i); val y = ev.getY(i)
         if (amp[id]) {
-            val dx = x - lx[id]; val dy = y - ly[id]
+            var dx = x - lx[id]; var dy = y - ly[id]
+            if (antiJitter) {
+                val dist = hypot(dx, dy)
+                if (dist < 1.35f) {
+                    // Suprime micro-temblores involuntarios sin mover el ancla
+                    return
+                } else if (dist < 3.0f) {
+                    val smooth = (dist - 1.35f) / 1.65f
+                    dx *= smooth
+                    dy *= smooth
+                }
+            }
             var gx = sensX; var gy = sensY
             if (accel) {
                 gx *= 1f + min(0.5f, abs(dx) / 80f)
