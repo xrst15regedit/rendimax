@@ -106,9 +106,9 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
         }
 
         // ===== TASA DE REFRESCO REAL =====
-        Panel(title = "Tasa de refresco (Límite real: $maxHz Hz)", accent = AccentGreen) {
+        Panel(title = "Tasa de refresco (Límite físico: $maxHz Hz)", accent = AccentGreen) {
             Text(
-                "Detectado en ${d?.displayName ?: "tu celular"}: máximo $maxHz Hz.",
+                "Tu pantalla (${d?.displayName ?: "equipo"}) tiene tope físico de $maxHz Hz. VORTEX bloquea $maxHz Hz fijos para que no baje a 60 Hz.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -153,6 +153,13 @@ fun GraphicsScreen(s: UiState, vm: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { vm.applySaturation(s.saturation) }
             )
+            if (s.saturationCompat == false) {
+                Text(
+                    "Tu ROM bloquea SurfaceFlinger; usa Modo de Color Vívido abajo.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AccentAmber
+                )
+            }
 
             Text("Modo de color del panel", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,9 +203,9 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Indicador real de soporte Google ANGLE (sin Root, funciona en juegos Play Store)
         val (angleTxt, angleCol) = when (s.angleSupported) {
-            true -> "Motor Google ANGLE compatible ✓ · Texturas 3D reales sin Root" to AccentEmerald
-            false -> "ANGLE no detectado en este equipo · Usa Modo Ligero si no cambia" to AccentAmber
-            null -> "Motor Google ANGLE · Conecta Shizuku para verificar soporte" to IceBlue
+            true -> "Motor Google ANGLE listo ✓ · Sin Root · 0% cambio de DPI" to AccentEmerald
+            false -> "ANGLE no reportado en este equipo · Puedes usar Modo Ligero" to AccentAmber
+            null -> "Motor Google ANGLE · Conecta Shizuku para aplicar texturas" to IceBlue
         }
         Box(
             Modifier
@@ -295,7 +302,7 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = vm::resetTextureLightProfile,
-                modifier = Modifier.weight(1.05f).height(46.dp),
+                modifier = Modifier.weight(0.95f).height(46.dp),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, BorderSubtle)
             ) {
@@ -306,17 +313,11 @@ private fun TextureEditorContent(s: UiState, vm: MainViewModel) {
             PrimaryButton(
                 text = "Guardar",
                 height = 46.dp,
-                modifier = Modifier.weight(0.95f),
+                brush = EmeraldButtonBrush,
+                modifier = Modifier.weight(1.1f),
                 onClick = { vm.saveTextureLightProfile(restartGame = false) }
             )
         }
-        PrimaryButton(
-            text = "GUARDAR Y ABRIR JUEGO (EFECTO REAL YA)",
-            height = 48.dp,
-            brush = EmeraldButtonBrush,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { vm.saveTextureLightProfile(restartGame = true) }
-        )
     }
 }
 
@@ -369,19 +370,11 @@ private fun LightModeEditorContent(s: UiState, vm: MainViewModel, maxHz: Int) {
                 Text("Restablecer", color = TextPrimary, fontSize = 12.sp)
             }
             PrimaryButton(
-                text = if (s.globalResolution) "Aplicar ya" else "Guardar",
-                height = 46.dp,
-                modifier = Modifier.weight(1.1f),
-                onClick = { vm.applyResolutionAndFps(restartGame = false) }
-            )
-        }
-        if (true) {
-            PrimaryButton(
-                text = "APLICAR Y REINICIAR JUEGO",
+                text = "Guardar",
                 height = 46.dp,
                 brush = EmeraldButtonBrush,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { vm.applyResolutionAndFps(restartGame = true) }
+                modifier = Modifier.weight(1.1f),
+                onClick = { vm.applyResolutionAndFps(restartGame = false) }
             )
         }
     }

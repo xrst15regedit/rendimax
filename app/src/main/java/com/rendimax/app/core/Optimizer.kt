@@ -41,6 +41,7 @@ enum class ColorModeOption(val label: String, val aospVal: String, val samsungVa
 
 enum class GraphicsDriverMode(val label: String, val desc: String) {
     DEFAULT("Predeterminado", "Driver automático del sistema"),
+    ANGLE("ANGLE (Vulkan)", "OpenGL ES sobre Vulkan (más estable en Android 14/15)"),
     GAME("Game Driver", "Driver optimizado para juegos (Adreno/Mali)"),
     SYSTEM("Sistema / Prerelease", "Driver gráfico interno del sistema")
 }
@@ -173,6 +174,9 @@ class Optimizer(
         val safeMin = min.coerceIn(30f, safePeak)
         val a = putSetting("system", "min_refresh_rate", String.format(Locale.US, "%.1f", safeMin))
         val b = putSetting("system", "peak_refresh_rate", String.format(Locale.US, "%.1f", safePeak))
+        // En Samsung One UI 6/7 bloquea el modo Alto (120 Hz constantes) o Estándar (60 Hz)
+        val samsungMode = if (safePeak >= 90f) "2" else "0"
+        putSetting("secure", "refresh_rate_mode", samsungMode)
         return a && b
     }
 
@@ -289,17 +293,24 @@ class Optimizer(
             ?: pkgs.firstOrNull()
 
     /**
-     * Comprueba si el dispositivo trae el driver nativo Google ANGLE (OpenGL ES sobre Vulkan),
-     * necesario para transformar texturas 3D en juegos de Play Store sin Root ni modificar archivos.
+     * Comprueba si el dispositivo soporta el driver nativo Google ANGLE (OpenGL ES sobre Vulkan).
+     * En Samsung One UI 7 / Android 15 `uid 2000` puede tener SELinux en `/vendor/lib64/egl/`,
+     * por eso comprobamos propiedades, `dumpsys gpu`, paquetes del sistema y la presencia nativa en Android 14+.
      */
     suspend fun checkAngleSupport(): Boolean {
         val prop = shell.exec("getprop ro.gfx.angle.supported").out.trim().lowercase(Locale.US)
         if (prop == "true" || prop == "1") return true
+        if (prop == "false" || prop == "0") return false
+        val eglProp = shell.exec("getprop ro.hardware.egl; getprop persist.graphics.egl").out.lowercase(Locale.US)
+        if (eglProp.contains("angle")) return true
         val probe = shell.exec(
-            "ls /vendor/lib64/egl/libGLESv2_angle.so /system/lib64/egl/libGLESv2_angle.so 2>/dev/null || " +
-                "pm list packages 2>/dev/null | grep -i angle"
+            "dumpsys gpu 2>/dev/null | grep -i angle | head -n 1; " +
+                "pm list packages -s 2>/dev/null | grep -i angle | head -n 1; " +
+                "ls /vendor/lib64/egl/*angle* /system/lib64/egl/*angle* /system_ext/lib64/egl/*angle* /product/lib64/egl/*angle* 2>/dev/null | head -n 1"
         ).out.trim()
-        return probe.isNotEmpty()
+        if (probe.isNotEmpty()) return true
+        // Android 14+ (API 34+) incluye ANGLE en el sistema aunque SELinux oculte /vendor a uid 2000
+        return android.os.Build.VERSION.SDK_INT >= 34
     }
 
     /**
@@ -396,27 +407,52 @@ class Optimizer(
     }
 
     /**
-     * Modifica la saturación de color del compositor SurfaceFlinger (1.0 = normal, 1.5 - 2.0 = colores vivos).
-     * Algunos fabricantes bloquean la transacción 1022 por SELinux; en ese caso devuelve false sin romper nada.
+     * Modifica la saturación de color:
+     * 1. Intenta SurfaceFlinger 1022 (AOSP/Xiaomi/Pixel).
+     * 2. En Samsung One UI 6.1/7 (donde SELinux bloquea SurfaceFlinger 1022) aplica el control real
+     *    de intensidad vívida (`screen_mode_setting=4` + `vividness_intensity=0|1|2`).
      */
     suspend fun setColorSaturation(saturation: Float): Boolean {
         val v = saturation.coerceIn(0.8f, 2.0f)
         val r = sh(String.format(Locale.US, "service call SurfaceFlinger 1022 f %.2f", v))
-        val accepted = r.ok && !r.out.contains("Exception", ignoreCase = true) &&
+        val sfAccepted = r.ok && !r.out.contains("Exception", ignoreCase = true) &&
             !r.out.contains("Permission denied", ignoreCase = true)
-        if (accepted) {
+        if (sfAccepted) {
             store.setFlag(RestoreStore.FLAG_SATURATION, v != 1.0f)
+            return true
         }
-        return accepted
+        // Fallback real para Samsung One UI 6.1 / 7: intensidad vívida nativa
+        val isSamsung = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        if (isSamsung) {
+            val vividLevel = when {
+                v <= 1.15f -> "0"
+                v <= 1.45f -> "1"
+                else -> "2"
+            }
+            val a = putSetting("system", "screen_mode_setting", if (v <= 1.02f) "3" else "4")
+            val b = putSetting("system", "vividness_intensity", vividLevel)
+            if (a || b) {
+                store.setFlag(RestoreStore.FLAG_SATURATION, v != 1.0f)
+                return true
+            }
+        }
+        return false
     }
 
     /**
      * Cambia el modo de color de pantalla (Vívido / Mejorado / Natural) en equipos compatibles
-     * (Samsung One UI `screen_mode_setting` y AOSP/Xiaomi/Motorola `display_color_mode`).
+     * (Samsung One UI `screen_mode_setting` + `vividness_intensity` y AOSP `display_color_mode`).
      */
     suspend fun setColorMode(option: ColorModeOption, isSamsung: Boolean): Boolean {
         return if (isSamsung) {
-            putSetting("system", "screen_mode_setting", option.samsungVal)
+            val a = putSetting("system", "screen_mode_setting", option.samsungVal)
+            val vividVal = when (option) {
+                ColorModeOption.NATURAL -> "0"
+                ColorModeOption.BOOSTED -> "1"
+                ColorModeOption.VIVID -> "2"
+            }
+            val b = putSetting("system", "vividness_intensity", vividVal)
+            a || b
         } else {
             putSetting("system", "display_color_mode", option.aospVal)
         }
@@ -432,7 +468,7 @@ class Optimizer(
 
     /** Configura el Controlador de Gráficos (Graphics Driver) de Android 14/15 para los juegos elegidos. */
     suspend fun setGraphicsDriver(pkgs: List<String>, mode: GraphicsDriverMode): Boolean {
-        val safe = pkgs.filter { pkgRegex.matches(it) }
+        val safe = pkgs.filter { pkgRegex.matches(it) }.distinct()
         val csv = safe.joinToString(",")
         return when (mode) {
             GraphicsDriverMode.DEFAULT -> {
@@ -440,7 +476,17 @@ class Optimizer(
                 putSetting("global", "updatable_driver_production_opt_in_apps", "\"\"")
                 putSetting("global", "updatable_driver_prerelease_opt_in_apps", "\"\"")
                 putSetting("global", "updatable_driver_production_opt_out_apps", "\"\"")
+                if (!store.getFlag(RestoreStore.FLAG_ANGLE_TEXTURE)) {
+                    sh("settings delete global angle_gl_driver_selection_pkgs; settings delete global angle_gl_driver_selection_values")
+                }
                 a
+            }
+            GraphicsDriverMode.ANGLE -> {
+                if (safe.isEmpty()) return false
+                val vals = safe.joinToString(",") { "angle" }
+                val a = sh("settings put global angle_gl_driver_selection_pkgs $csv").ok
+                val b = sh("settings put global angle_gl_driver_selection_values $vals").ok
+                a && b
             }
             GraphicsDriverMode.GAME -> {
                 putSetting("global", "updatable_driver_all_apps", "0")

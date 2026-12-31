@@ -219,6 +219,7 @@ class HudOverlayService : Service() {
         startInForeground()
         attachTriggerWindow()
         syncMiniMonitor()
+        syncCrosshairWindow()
         syncFocusRing()
         pushTouchConfig()
         refreshGameForeground()
@@ -600,6 +601,7 @@ class HudOverlayService : Service() {
         leftR2.addView(makeHexButton("✚", "Crosshair", crosshairEnabled) { openSubPanel(SubPanel.CROSSHAIR) })
         leftR2.addView(makeHexButton("📈", "Monitor", monitorEnabled) {
             monitorEnabled = !monitorEnabled
+            saveSensPrefs()
             syncMiniMonitor()
             refreshMainCockpit()
         })
@@ -1015,7 +1017,7 @@ class HudOverlayService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
             background = boxBg(if (crosshairEnabled) "#7DD3FC" else "#142234", "#7DD3FC", 10)
             setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener { crosshairEnabled = !crosshairEnabled; syncCrosshairWindow(); openSubPanel(SubPanel.CROSSHAIR) }
+            setOnClickListener { crosshairEnabled = !crosshairEnabled; saveSensPrefs(); syncCrosshairWindow(); openSubPanel(SubPanel.CROSSHAIR) }
         }
         sub.addView(statusBtn)
 
@@ -1034,6 +1036,7 @@ class HudOverlayService : Service() {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
                     setOnClickListener {
                         crosshairStyle = idx
+                        saveSensPrefs()
                         crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
                         openSubPanel(SubPanel.CROSSHAIR)
                     }
@@ -1052,6 +1055,7 @@ class HudOverlayService : Service() {
                 layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { setMargins(dp(6), 0, dp(6), 0) }
                 setOnClickListener {
                     crosshairColorIdx = idx
+                    saveSensPrefs()
                     crosshairView?.updateConfig(crosshairStyle, col, crosshairSize, crosshairThickness, crosshairOpacity)
                     openSubPanel(SubPanel.CROSSHAIR)
                 }
@@ -1069,7 +1073,7 @@ class HudOverlayService : Service() {
                     crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { saveSensPrefs() }
             })
         }
         val opSeek = SeekBar(this).apply {
@@ -1082,7 +1086,7 @@ class HudOverlayService : Service() {
                     crosshairView?.updateConfig(crosshairStyle, crosshairColors[crosshairColorIdx], crosshairSize, crosshairThickness, crosshairOpacity)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { saveSensPrefs() }
             })
         }
         val sliderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1230,10 +1234,10 @@ class HudOverlayService : Service() {
     private fun buildSettingsSubPanel(sub: LinearLayout) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(makeHexButton("▏", "Línea lateral", useEdgeLine) {
-            useEdgeLine = true; attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
+            useEdgeLine = true; saveSensPrefs(); attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
         })
         row.addView(makeHexButton("⚪", "Bola logo", !useEdgeLine) {
-            useEdgeLine = false; attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
+            useEdgeLine = false; saveSensPrefs(); attachTriggerWindow(); triggerView?.visibility = View.GONE; openSubPanel(SubPanel.SETTINGS)
         })
         row.addView(makeHexButton("👆", "Ver Toques", showTouchesActive) {
             scope.launch {
@@ -1655,7 +1659,14 @@ class HudOverlayService : Service() {
         hudSensY = p.getFloat("hud_sens_y", 1.0f)
         focusCx = p.getInt("hud_focus_cx", 0)
         focusCy = p.getInt("hud_focus_cy", 0)
-        focusR = p.getInt("hud_focus_r", 0)
+        focusR = p.getInt("hud_focus_r", 140).coerceIn(20, 360)
+        useEdgeLine = p.getBoolean("hud_use_edge_line", true)
+        monitorEnabled = p.getBoolean("hud_monitor_on", true)
+        crosshairEnabled = p.getBoolean("hud_xhair_on", false)
+        crosshairStyle = p.getInt("hud_xhair_style", 1)
+        crosshairColorIdx = p.getInt("hud_xhair_color", 0).coerceIn(0, crosshairColors.lastIndex)
+        crosshairSize = p.getInt("hud_xhair_size", 50).coerceIn(10, 100)
+        crosshairOpacity = p.getInt("hud_xhair_opacity", 100).coerceIn(20, 100)
     }
 
     private fun saveSensPrefs() {
@@ -1668,7 +1679,14 @@ class HudOverlayService : Service() {
             .putFloat("hud_sens_y", hudSensY)
             .putInt("hud_focus_cx", focusCx)
             .putInt("hud_focus_cy", focusCy)
-            .putInt("hud_focus_r", focusR)
+            .putInt("hud_focus_r", focusR.coerceIn(20, 360))
+            .putBoolean("hud_use_edge_line", useEdgeLine)
+            .putBoolean("hud_monitor_on", monitorEnabled)
+            .putBoolean("hud_xhair_on", crosshairEnabled)
+            .putInt("hud_xhair_style", crosshairStyle)
+            .putInt("hud_xhair_color", crosshairColorIdx)
+            .putInt("hud_xhair_size", crosshairSize)
+            .putInt("hud_xhair_opacity", crosshairOpacity)
             .apply()
     }
 
@@ -1676,7 +1694,7 @@ class HudOverlayService : Service() {
         val b = wm?.currentWindowMetrics?.bounds
         screenW = b?.width() ?: resources.displayMetrics.widthPixels
         screenH = b?.height() ?: resources.displayMetrics.heightPixels
-        if (focusR <= 0) focusR = dp(70)
+        focusR = if (focusR <= 0) 140 else focusR.coerceIn(20, 360)
         if (focusCx <= 0 || focusCy <= 0) {
             focusCx = (screenW * 0.82f).roundToInt()
             focusCy = (screenH * 0.5f).roundToInt()
@@ -1729,6 +1747,7 @@ class HudOverlayService : Service() {
                             focusCy = (lp.y + lp.height / 2).coerceIn(0, screenH)
                             try { wm?.updateViewLayout(view, lp) } catch (_: Exception) {}
                         }
+                        MotionEvent.ACTION_UP -> saveSensPrefs()
                     }
                     true
                 }
@@ -1741,46 +1760,77 @@ class HudOverlayService : Service() {
 
     private fun startFocusEdit() {
         focusEditing = true
+        focusR = focusR.coerceIn(20, 360)
         closeMainPanel()
         scope.launch { shizuku.setTouchPaused(true) }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = boxBg("#EE081322", "#7DD3FC", 14)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        bar.addView(TextView(this).apply {
-            text = "Arrastra el círculo · Tamaño"
-            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
-        })
-        bar.addView(SeekBar(this).apply {
-            max = 100; progress = ((focusR - dp(40)) * 100f / dp(120)).roundToInt().coerceIn(0, 100)
+        val sizeLbl = TextView(this).apply {
+            text = "Enfoque: $focusR"
+            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.MONOSPACE; setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, dp(6), 0)
+        }
+        lateinit var szSeek: SeekBar
+        fun applyFocusRadius(newR: Int) {
+            focusR = newR.coerceIn(20, 360)
+            sizeLbl.text = "Enfoque: $focusR"
+            saveSensPrefs()
+            val rv = ringView; val rlp = ringLp
+            if (rv != null && rlp != null) {
+                val sz = focusR * 2 + dp(24)
+                rlp.width = sz; rlp.height = sz
+                rlp.x = focusCx - sz / 2; rlp.y = focusCy - sz / 2
+                try { wm?.updateViewLayout(rv, rlp) } catch (_: Exception) {}
+            } else {
+                syncFocusRing()
+            }
+        }
+        val minusBtn = TextView(this).apply {
+            text = " − "; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#101B2B", "#3E7CA6", 6); setPadding(dp(6), dp(3), dp(6), dp(3))
+            setOnClickListener {
+                SoundFx.playClick()
+                val nr = (focusR - 10).coerceIn(20, 360)
+                szSeek.progress = nr - 20
+                applyFocusRadius(nr)
+            }
+        }
+        szSeek = SeekBar(this).apply {
+            max = 340; progress = (focusR - 20).coerceIn(0, 340)
             progressTintList = ColorStateList.valueOf(Color.parseColor("#7DD3FC"))
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), 0, dp(8), 0) }
+            layoutParams = LinearLayout.LayoutParams(dp(135), LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(6), 0, dp(6), 0) }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, u: Boolean) {
-                    if (u) {
-                        focusR = dp(40) + (p * dp(120) / 100)
-                        val rv = ringView; val rlp = ringLp
-                        if (rv != null && rlp != null) {
-                            val sz = focusR * 2 + dp(24)
-                            rlp.width = sz; rlp.height = sz
-                            rlp.x = focusCx - sz / 2; rlp.y = focusCy - sz / 2
-                            try { wm?.updateViewLayout(rv, rlp) } catch (_: Exception) {}
-                        } else {
-                            syncFocusRing()
-                        }
-                    }
+                    if (u) applyFocusRadius(20 + p)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { saveSensPrefs() }
             })
-        })
+        }
+        val plusBtn = TextView(this).apply {
+            text = " + "; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); typeface = Typeface.DEFAULT_BOLD
+            background = boxBg("#101B2B", "#3E7CA6", 6); setPadding(dp(6), dp(3), dp(6), dp(3))
+            setOnClickListener {
+                SoundFx.playClick()
+                val nr = (focusR + 10).coerceIn(20, 360)
+                szSeek.progress = nr - 20
+                applyFocusRadius(nr)
+            }
+        }
+        bar.addView(sizeLbl)
+        bar.addView(minusBtn)
+        bar.addView(szSeek)
+        bar.addView(plusBtn)
         bar.addView(TextView(this).apply {
             text = "✓ LISTO"; setTextColor(Color.parseColor("#05131E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); typeface = Typeface.DEFAULT_BOLD
             background = boxBg("#7DD3FC", "#E0F2FE", 8)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
             setOnClickListener { SoundFx.playBoost(); endFocusEdit() }
         })
         val lp = WindowManager.LayoutParams(

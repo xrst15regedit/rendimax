@@ -120,6 +120,7 @@ data class UiState(
     val sensX: Int = 125,
     val sensY: Int = 135,
     val sensDpiScaling: Boolean = false,
+    val sensAntiJitter: Boolean = true,
     val manualDpWidth: Int = 450,
     val sensActive: Boolean = false,
     val lastSensResult: SensitivityResult? = null,
@@ -178,6 +179,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sensX = prefs.getInt("sens_x", 125),
                     sensY = prefs.getInt("sens_y", 135),
                     sensDpiScaling = prefs.getBoolean("sens_dpi", false),
+                    sensAntiJitter = prefs.getBoolean("hud_sens_antijitter", true),
                     manualDpWidth = prefs.getInt("manual_dp", 450),
                     sensActive = prefs.getBoolean("sens_active", false),
                     bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING),
@@ -196,6 +198,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     soundEnabled = prefs.getBoolean("ui_sounds", true),
                     globalResolution = false,
                     textureEnabled = prefs.getBoolean("texture_layer_enabled", false),
+                    texturePreset = runCatching { TexturePreset.valueOf(prefs.getString("texture_preset", "FULL_BLOCKS") ?: "FULL_BLOCKS") }.getOrDefault(TexturePreset.FULL_BLOCKS),
                     textureLevel = runCatching { TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }.getOrDefault(TextureLevel.BLOCKS),
                     sharpPixels = prefs.getBoolean("texture_sharp", true),
                     steppedLod = prefs.getBoolean("texture_stepped", false)
@@ -822,6 +825,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val layerActive = level != TextureLevel.ORIGINAL && n > 0
         prefs.edit()
             .putBoolean("texture_layer_enabled", layerActive)
+            .putString("texture_preset", s.texturePreset.name)
             .putString("texture_level", s.textureLevel.name)
             .putBoolean("texture_sharp", s.sharpPixels)
             .putBoolean("texture_stepped", s.steppedLod)
@@ -932,6 +936,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSensitivityDraft(x: Int, y: Int, dpiScaling: Boolean, manualDp: Int = _state.value.manualDpWidth) {
         _state.update { it.copy(sensX = x, sensY = y, sensDpiScaling = dpiScaling, manualDpWidth = manualDp) }
+    }
+
+    fun toggleSensAntiJitter(enable: Boolean) {
+        prefs.edit().putBoolean("hud_sens_antijitter", enable).apply()
+        _state.update { it.copy(sensAntiJitter = enable) }
     }
 
     fun calibrateSensitivity() = task("Calibrando sensibilidad X/Y en sistema y juego…") {
@@ -1050,7 +1059,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             optimizer.setDisableWindowBlurs(true)
             optimizer.setAggressiveRamPolicy(true)
             optimizer.setWifiLowLatency(true)
-            if (s.minecraftGraphics) {
+            if (s.minecraftGraphics || s.textureEnabled) {
                 optimizer.applyAngleTextureProfile(listOf(game.pkg), if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
             } else {
                 optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
@@ -1120,11 +1129,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playWithBoost(game: GameApp) = task("Preparando ${game.label}…") {
+        val s = _state.value
         optimizer.setMaxRefresh()
         optimizer.setDisableWindowBlurs(true)
         optimizer.setAggressiveRamPolicy(true)
         optimizer.setWifiLowLatency(true)
-        optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
+        if (s.minecraftGraphics || s.textureEnabled) {
+            optimizer.applyAngleTextureProfile(listOf(game.pkg), if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
+        } else {
+            optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
+        }
         val apps = optimizer.listBackgroundApps(exclude = setOf(game.pkg))
         optimizer.killApps(apps.map { it.pkg })
         optimizer.trimCaches()

@@ -572,23 +572,31 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         Icon(Icons.Filled.SportsEsports, null, tint = IceBright, modifier = Modifier.size(28.dp))
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { goTo(Tab.Graphics) },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(14.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, IceBlue.copy(alpha = 0.55f))
                     ) {
-                        Text("Textura Ligera", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Texturas", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
-                    PrimaryButton(
-                        text = featured.label,
-                        icon = Icons.Filled.PlayArrow,
-                        height = 44.dp,
-                        modifier = Modifier.weight(1f),
-                        onClick = { launchTarget = featured }
-                    )
+                    OutlinedButton(
+                        onClick = { vm.optimizeGame(featured) },
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AccentViolet.copy(alpha = 0.65f))
+                    ) {
+                        Text("Compilar AOT", color = AccentViolet, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, maxLines = 1)
+                    }
                 }
+                PrimaryButton(
+                    text = "Jugar ${featured.label}",
+                    icon = Icons.Filled.PlayArrow,
+                    height = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { launchTarget = featured }
+                )
             }
 
             if (s.games.size > 1) {
@@ -597,16 +605,16 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .bounceClick { launchTarget = g }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).bounceClick { launchTarget = g }) {
                                 Text(g.label, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text(g.pkg, color = TextSecondary, fontSize = 11.sp)
                             }
-                            PillBadge("Jugar ▶", IceBlue)
+                            StatusPill("AOT", active = false, onClick = { vm.optimizeGame(g) })
+                            StatusPill("Jugar ▶", active = true, onClick = { launchTarget = g })
                         }
                     }
                 }
@@ -662,11 +670,15 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("Touch Optimize", active = true, onClick = {})
                         StatusPill("Overlay HUD", active = enableHud, onClick = { enableHud = !enableHud })
+                        StatusPill("Compilar AOT", active = false, onClick = {
+                            launchTarget = null
+                            vm.optimizeGame(game)
+                        })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.CheckCircle, null, tint = AccentGreen, modifier = Modifier.size(16.dp))
                         Text(
-                            if (s.minecraftGraphics) "Textura Ligera (${(s.textureLevel.downscale * 100).toInt()}%) + Anti-Lag activo"
+                            if (s.minecraftGraphics || s.textureEnabled) "Textura ANGLE (${s.textureLevel.label}) + Anti-Lag activo"
                             else "Modo Rendimiento + Blurs Off + Limpieza RAM",
                             color = TextSecondary,
                             fontSize = 12.sp

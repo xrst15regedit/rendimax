@@ -74,10 +74,7 @@ fun GamesScreen(s: UiState, vm: MainViewModel) {
         )
 
         when (subTab) {
-            0 -> {
-                SensitivityCalibratorCard(s, vm)
-                GamesListSection(s, vm)
-            }
+            0 -> SensitivityCalibratorCard(s, vm)
             1 -> TouchTestLabSection(s)
             2 -> FixTouchSection(s, vm)
         }
@@ -128,7 +125,12 @@ private fun SensitivityCalibratorCard(s: UiState, vm: MainViewModel) {
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Eje X · Horizontal (Giro)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Text("${s.sensX}%", color = IceBlue, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            val multX = when {
+                s.sensX <= 100 -> (s.sensX / 100f).coerceIn(0.50f, 1.0f)
+                s.sensX <= 400 -> (1.0f + ((s.sensX - 100) / 300f) * 1.00f).coerceIn(1.0f, 2.0f)
+                else -> (2.0f + ((s.sensX - 400) / 1600f) * 1.50f).coerceIn(2.0f, 3.50f)
+            }
+            Text("${s.sensX}% (${"%.2f".format(java.util.Locale.US, multX)}x)", color = IceBlue, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         }
         Slider(
             value = s.sensX.toFloat(),
@@ -138,13 +140,33 @@ private fun SensitivityCalibratorCard(s: UiState, vm: MainViewModel) {
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Eje Y · Vertical (Alzar mira)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Text("${s.sensY}%", color = AccentGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            val multY = when {
+                s.sensY <= 100 -> (s.sensY / 100f).coerceIn(0.50f, 1.0f)
+                s.sensY <= 400 -> (1.0f + ((s.sensY - 100) / 300f) * 1.00f).coerceIn(1.0f, 2.0f)
+                else -> (2.0f + ((s.sensY - 400) / 1600f) * 1.50f).coerceIn(2.0f, 3.50f)
+            }
+            Text("${s.sensY}% (${"%.2f".format(java.util.Locale.US, multY)}x)", color = AccentGreen, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         }
         Slider(
             value = s.sensY.toFloat(),
             onValueChange = { vm.updateSensitivityDraft(s.sensX, it.roundToInt(), s.sensDpiScaling, s.manualDpWidth) },
             valueRange = 50f..2000f
         )
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Filtro Anti-Jitter (Estabilizador)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("Suprime micro-temblores al apuntar con sensibilidad alta", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            }
+            Switch(
+                checked = s.sensAntiJitter,
+                onCheckedChange = vm::toggleSensAntiJitter
+            )
+        }
 
         Row(
             Modifier.fillMaxWidth(),
