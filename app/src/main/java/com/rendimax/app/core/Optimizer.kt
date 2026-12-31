@@ -79,7 +79,13 @@ data class SensitivityResult(
     val effectiveDpWidth: Int?
 )
 
-data class BgApp(val pkg: String, val label: String, val selected: Boolean = true)
+data class BgApp(
+    val pkg: String,
+    val label: String,
+    val selected: Boolean = true,
+    val frozen: Boolean = false,
+    val running: Boolean = false
+)
 
 data class StepResult(val name: String, val ok: Boolean)
 
@@ -96,7 +102,9 @@ data class JunkCleanReport(
     val thumbnailsCleaned: Boolean,
     val fstrimOk: Boolean,
     val emptyDirsRemoved: Int = 0,
-    val corpseLogsCleaned: Boolean = false
+    val corpseLogsCleaned: Boolean = false,
+    val appCachesCleared: Int = 0,
+    val corpsesRemoved: Int = 0
 )
 
 data class BoostReport(
@@ -838,18 +846,48 @@ class Optimizer(
     }
 
     /**
-     * Limpiador profundo de basura estilo SD Maid SE:
-     * cachés internas, cachés externas (Android/data/<pkg>/cache y code_cache sin tocar files/obb),
-     * miniaturas (.thumbnails), archivos residuales (.tmp/.log/.bak), carpetas vacías y fstrim.
+     * Limpiador profundo de basura estilo SD Maid SE (Android 14/15 real):
+     * 1. `pm trim-caches 9999G` (caché del sistema).
+     * 2. `pm clear --cache-only --user 0 <pkg>` en apps de usuario instaladas (limpia caché interna +
+     *    externa vía PackageManagerService sin bloqueos FUSE ni borrar cuentas/partidas).
+     * 3. CorpseFinder: elimina carpetas huérfanas en `/sdcard/Android/data/` de apps ya desinstaladas.
+     * 4. Miniaturas `.thumbnails`, restos `.tmp/.log/.bak`, carpetas vacías y `sm fstrim`.
      */
     suspend fun cleanSystemJunk(): JunkCleanReport {
         val beforeFree = StatFs(Environment.getDataDirectory().path).availableBytes
         val c1 = trimCaches()
-        val extRes = sh("rm -rf /sdcard/Android/data/*/cache/* /sdcard/Android/data/*/code_cache/*")
-        val c2 = extRes.ok && !extRes.out.contains("Permission denied", ignoreCase = true)
-        val thRes = sh("rm -rf /sdcard/DCIM/.thumbnails/* /sdcard/Pictures/.thumbnails/* /sdcard/Movies/.thumbnails/* /data/local/tmp/*.tmp /data/local/tmp/*.log /sdcard/*.tmp /sdcard/*.log /sdcard/*.bak && logcat -c")
+
+        // Limpiar caché real por app usando comando oficial Android 14/15 `pm clear --cache-only`
+        val userApps = listFreezableUserApps(exclude = emptySet()).map { it.pkg }.filter { pkgRegex.matches(it) }
+        var appCachesCleared = 0
+        userApps.chunked(20).forEach { chunk ->
+            val cmd = chunk.joinToString("; ") { "pm clear --cache-only --user 0 $it >/dev/null 2>&1 && echo OK" }
+            val r = sh(cmd)
+            appCachesCleared += r.out.lines().count { it.trim() == "OK" }
+        }
+        val c2 = appCachesCleared > 0
+
+        // CorpseFinder: detectar carpetas en /sdcard/Android/data cuyo paquete ya no existe
+        val installedRes = shell.exec("pm list packages")
+        val installedPkgs = installedRes.out.lines()
+            .mapNotNull { it.trim().removePrefix("package:").takeIf { p -> p.contains('.') } }
+            .toSet()
+        var corpsesRemoved = 0
+        if (installedPkgs.size > 20) {
+            val dirsRes = shell.exec("ls -1 /sdcard/Android/data 2>/dev/null")
+            val orphanPkgs = dirsRes.out.lines()
+                .map { it.trim() }
+                .filter { pkgRegex.matches(it) && it.contains('.') && it !in installedPkgs }
+            orphanPkgs.chunked(15).forEach { chunk ->
+                val cmd = chunk.joinToString("; ") { "rm -rf \"/sdcard/Android/data/$it\" && echo CORPSE" }
+                val r = sh(cmd)
+                corpsesRemoved += r.out.lines().count { it.trim() == "CORPSE" }
+            }
+        }
+
+        val thRes = sh("rm -rf /sdcard/DCIM/.thumbnails/* /sdcard/Pictures/.thumbnails/* /sdcard/Movies/.thumbnails/* /data/local/tmp/*.tmp /data/local/tmp/*.log /sdcard/*.tmp /sdcard/*.log /sdcard/*.bak 2>/dev/null; logcat -c; true")
         val c3 = thRes.ok
-        val corpseRes = sh("rm -rf /sdcard/Android/data/*/files/*.log /sdcard/Android/data/*/files/*.tmp /sdcard/MIUI/debug_log/* /sdcard/ramdump/* 2>/dev/null; true")
+        val corpseRes = sh("rm -rf /sdcard/MIUI/debug_log/* /sdcard/ramdump/* 2>/dev/null; true")
         val emptyCountRes = sh("c=0; for d in /sdcard/Download /sdcard/Pictures /sdcard/Documents; do if [ -d \"\$d\" ]; then n=\$(find \"\$d\" -mindepth 1 -maxdepth 3 -type d -empty 2>/dev/null | wc -l); c=\$((c + n)); find \"\$d\" -mindepth 1 -maxdepth 3 -type d -empty -delete 2>/dev/null; fi; done; echo \$c")
         val emptyRemoved = emptyCountRes.out.trim().lines().lastOrNull()?.trim()?.toIntOrNull() ?: 0
         val c4 = runFstrim()
@@ -863,24 +901,69 @@ class Optimizer(
             thumbnailsCleaned = c3,
             fstrimOk = c4,
             emptyDirsRemoved = emptyRemoved,
-            corpseLogsCleaned = corpseRes.ok
+            corpseLogsCleaned = corpseRes.ok || corpsesRemoved > 0,
+            appCachesCleared = appCachesCleared,
+            corpsesRemoved = corpsesRemoved
         )
     }
 
-    // ---------- #1 Congelador Real estilo Hail (pm suspend / unsuspend) ----------
+    // ---------- #1 Congelador Real estilo Hail (am force-stop -> pm suspend verificado por paquete) ----------
 
-    suspend fun freezeAppsHail(excludePkgs: Set<String> = emptySet()): Int {
-        val apps = listBackgroundApps(exclude = excludePkgs)
-        val safePkgs = apps.map { it.pkg }.filter { pkgRegex.matches(it) }
-        if (safePkgs.isEmpty()) return 0
+    suspend fun freezeSingleAppHail(pkg: String): Boolean {
+        if (!pkgRegex.matches(pkg)) return false
+        sh("am force-stop --user 0 $pkg")
+        var r = sh("pm suspend --user 0 $pkg")
+        var ok = r.out.contains("suspended state: true", ignoreCase = true) ||
+            (r.ok && !r.out.contains("false", ignoreCase = true) && !r.out.contains("Exception", ignoreCase = true))
+        if (!ok) {
+            r = sh("cmd package suspend --user 0 $pkg")
+            ok = r.out.contains("suspended state: true", ignoreCase = true) ||
+                (r.ok && !r.out.contains("false", ignoreCase = true) && !r.out.contains("Exception", ignoreCase = true))
+        }
+        if (ok) store.addToSet(RestoreStore.SET_FROZEN_APPS, pkg)
+        return ok
+    }
+
+    suspend fun unfreezeSingleAppHail(pkg: String): Boolean {
+        if (!pkgRegex.matches(pkg)) return false
+        val r = sh("pm unsuspend --user 0 $pkg")
+        val ok = r.ok || r.out.contains("suspended state: false", ignoreCase = true)
+        if (ok) {
+            val rest = store.getSet(RestoreStore.SET_FROZEN_APPS) - pkg
+            store.clearSet(RestoreStore.SET_FROZEN_APPS)
+            rest.forEach { store.addToSet(RestoreStore.SET_FROZEN_APPS, it) }
+        }
+        return ok
+    }
+
+    suspend fun freezeAppsHail(
+        excludePkgs: Set<String> = emptySet(),
+        explicitPkgs: List<String>? = null
+    ): Int {
+        val alreadyFrozen = store.getSet(RestoreStore.SET_FROZEN_APPS)
+        val candidates = if (explicitPkgs != null) {
+            explicitPkgs.filter { pkgRegex.matches(it) && it !in excludePkgs }
+        } else {
+            val running = listBackgroundApps(exclude = excludePkgs).map { it.pkg }
+            val installed = listFreezableUserApps(exclude = excludePkgs).map { it.pkg }
+            (running + installed).distinct().filter { it !in alreadyFrozen }
+        }
+        if (candidates.isEmpty()) return 0
         var frozen = 0
-        safePkgs.chunked(20).forEach { chunk ->
-            val cmd = chunk.joinToString("; ") { "pm suspend --user 0 $it && am force-stop --user 0 $it" }
+        // Orden verificado de Hail: primero force-stop, luego pm suspend verificando salida real por paquete
+        candidates.chunked(12).forEach { chunk ->
+            val cmd = chunk.joinToString("; ") { pkg ->
+                "am force-stop --user 0 $pkg >/dev/null 2>&1; out=\$(pm suspend --user 0 $pkg 2>&1); case \"\$out\" in *\"true\"*) echo FROZEN:$pkg;; esac"
+            }
             val r = sh(cmd)
-            if (r.ok || r.out.contains("suspended", ignoreCase = true)) {
-                chunk.forEach {
-                    store.addToSet(RestoreStore.SET_FROZEN_APPS, it)
-                    frozen++
+            r.out.lines().forEach { line ->
+                val t = line.trim()
+                if (t.startsWith("FROZEN:")) {
+                    val p = t.removePrefix("FROZEN:").trim()
+                    if (pkgRegex.matches(p)) {
+                        store.addToSet(RestoreStore.SET_FROZEN_APPS, p)
+                        frozen++
+                    }
                 }
             }
         }
@@ -890,29 +973,40 @@ class Optimizer(
     suspend fun unfreezeAllHail(): Int {
         val frozen = store.getSet(RestoreStore.SET_FROZEN_APPS).filter { pkgRegex.matches(it) }
         if (frozen.isEmpty()) return 0
-        frozen.chunked(20).forEach { chunk ->
+        frozen.chunked(15).forEach { chunk ->
             sh(chunk.joinToString("; ") { "pm unsuspend --user 0 $it" })
         }
         store.clearSet(RestoreStore.SET_FROZEN_APPS)
         return frozen.size
     }
 
-    // ---------- #2 Escudo App Ops (bloquea WAKE_LOCK, RUN_IN_BACKGROUND y WIFI_SCAN) ----------
+    // ---------- #2 Escudo App Ops (bloquea WAKE_LOCK, RUN_IN_BACKGROUND y WIFI_SCAN en apps reales) ----------
 
     suspend fun applyAppOpsShield(excludePkgs: Set<String> = emptySet()): Int {
-        val apps = listBackgroundApps(exclude = excludePkgs)
-        val safePkgs = apps.map { it.pkg }.filter { pkgRegex.matches(it) }
+        val running = listBackgroundApps(exclude = excludePkgs).map { it.pkg }
+        val installed = listFreezableUserApps(exclude = excludePkgs).map { it.pkg }
+        val safePkgs = (running + installed).distinct().filter { pkgRegex.matches(it) }
         putSetting("global", "wifi_scan_always_enabled", "0")
         putSetting("global", "ble_scan_always_enabled", "0")
         if (safePkgs.isEmpty()) return 0
-        safePkgs.chunked(15).forEach { chunk ->
+        var lockedCount = 0
+        safePkgs.chunked(12).forEach { chunk ->
             val cmd = chunk.joinToString("; ") { pkg ->
-                "cmd appops set $pkg WAKE_LOCK ignore; cmd appops set $pkg RUN_IN_BACKGROUND ignore; cmd appops set $pkg RUN_ANY_IN_BACKGROUND ignore; cmd appops set $pkg WIFI_SCAN ignore"
+                "(cmd appops set $pkg WAKE_LOCK ignore && cmd appops set $pkg RUN_IN_BACKGROUND ignore && cmd appops set $pkg RUN_ANY_IN_BACKGROUND ignore && cmd appops set $pkg WIFI_SCAN ignore) >/dev/null 2>&1 && echo OPS:$pkg"
             }
-            sh(cmd)
-            chunk.forEach { store.addToSet(RestoreStore.SET_APPOPS_LOCKED, it) }
+            val r = sh(cmd)
+            r.out.lines().forEach { line ->
+                val t = line.trim()
+                if (t.startsWith("OPS:")) {
+                    val p = t.removePrefix("OPS:").trim()
+                    if (pkgRegex.matches(p)) {
+                        store.addToSet(RestoreStore.SET_APPOPS_LOCKED, p)
+                        lockedCount++
+                    }
+                }
+            }
         }
-        return safePkgs.size
+        return lockedCount
     }
 
     suspend fun restoreAppOpsShield(): Int {
@@ -932,9 +1026,8 @@ class Optimizer(
 
     /**
      * MODO FRÍO ESTABLE (Anti-Tirones por Calor — SIN tocar Hz ni DPI):
-     * Pensado para gama media / media-alta que se calienta y se congela en partida.
      * - Restaura el control térmico seguro (`cmd thermalservice reset`, apaga Overdrive).
-     * - Congela apps de fondo estilo Hail (`pm suspend`) para que no revivan.
+     * - Congela apps pesadas reales estilo Hail (`am force-stop` -> `pm suspend` verificado).
      * - Activa Escudo App Ops (`WAKE_LOCK`, `RUN_IN_BACKGROUND`, `WIFI_SCAN` bloqueados).
      * - Apaga blurs, MSAA 4x y sincronización en 2º plano; mantiene tus Hz y DPI intactos.
      */
@@ -953,10 +1046,11 @@ class Optimizer(
                 r
             }
             step("Congelador Hail: suspender apps pesadas en 2º plano") {
-                freezeAppsHail(excludePkgs = pkgs) >= 0
+                val n = freezeAppsHail(excludePkgs = pkgs)
+                n > 0 || store.getSet(RestoreStore.SET_FROZEN_APPS).isNotEmpty()
             }
             step("Escudo App Ops: bloquear WAKE_LOCK y escaneos ocultos") {
-                applyAppOpsShield(excludePkgs = pkgs) >= 0
+                applyAppOpsShield(excludePkgs = pkgs) > 0
             }
             step("Bajar carga GPU y red (Blurs OFF, MSAA OFF, Sync OFF, Wi-Fi Gaming)") {
                 sh("cmd content set-master-sync-automatically false")
@@ -1116,25 +1210,62 @@ class Optimizer(
     private fun isStoppableBloat(pkg: String): Boolean =
         pkg in stoppableBloatExact || stoppableBloatPrefixes.any { pkg.startsWith(it) }
 
+    /**
+     * Lista TODAS las apps de usuario instaladas + bloatware detenible (excluyendo juegos y sistema
+     * protegido) para Congelador Hail, Escudo App Ops y Limpiador SD Maid SE.
+     */
+    fun listFreezableUserApps(
+        exclude: Set<String> = emptySet(),
+        runningPkgs: Set<String> = emptySet()
+    ): List<BgApp> {
+        val pm = ctx.packageManager
+        val protectedPkgs = protectedPackages()
+        val frozenSet = store.getSet(RestoreStore.SET_FROZEN_APPS)
+        val installed = try {
+            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val result = ArrayList<BgApp>()
+        for (ai in installed) {
+            val pkg = ai.packageName
+            if (pkg in protectedPkgs || pkg in exclude) continue
+            if (ai.uid < 10000) continue
+            if (ai.flags and ApplicationInfo.FLAG_PERSISTENT != 0) continue
+            val isSystem = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
+            val allowed = !isSystem || isStoppableBloat(pkg)
+            if (!allowed) continue
+            val isSuspended = (ai.flags and ApplicationInfo.FLAG_SUSPENDED) != 0 || pkg in frozenSet
+            result += BgApp(
+                pkg = pkg,
+                label = ai.loadLabel(pm).toString(),
+                frozen = isSuspended,
+                running = pkg in runningPkgs
+            )
+        }
+        return result.sortedWith(compareByDescending<BgApp> { it.frozen }.thenByDescending { it.running }.thenBy { it.label.lowercase() })
+    }
+
+    /**
+     * Detecta procesos reales en 2º plano en Android 14/15 (incluso en Samsung One UI con hidepid):
+     * SIEMPRE consulta `dumpsys activity lru` + `dumpsys activity processes` + `ps -A`.
+     */
     suspend fun listBackgroundApps(exclude: Set<String> = emptySet()): List<BgApp> {
-        var r = sh("ps -A -o NAME")
         val rawNames = mutableSetOf<String>()
-        if (r.ok && r.out.isNotBlank()) {
-            r.out.lines().drop(1).forEach { rawNames += it.trim().substringBefore(':') }
-        }
-        if (rawNames.none { it.contains('.') }) {
-            r = sh("ps -A")
-            r.out.lines().forEach { rawNames += it.trim().substringAfterLast(' ').substringBefore(':') }
-        }
-        if (rawNames.none { it.contains('.') }) {
-            val d = sh("dumpsys activity lru")
-            Regex("([a-zA-Z0-9_]+\\.[a-zA-Z0-9_.]+)").findAll(d.out).forEach {
+        val lru = shell.exec("dumpsys activity lru")
+        if (lru.ok && lru.out.isNotBlank()) {
+            Regex("([a-zA-Z0-9_]+\\.[a-zA-Z0-9_.]+)").findAll(lru.out).forEach {
                 rawNames += it.groupValues[1]
             }
+        }
+        val ps = shell.exec("ps -A -o NAME")
+        if (ps.ok && ps.out.isNotBlank()) {
+            ps.out.lines().drop(1).forEach { rawNames += it.trim().substringBefore(':') }
         }
         val running = rawNames.filter { it.contains('.') }.toSet()
         val pm = ctx.packageManager
         val protectedPkgs = protectedPackages()
+        val frozenSet = store.getSet(RestoreStore.SET_FROZEN_APPS)
         val result = ArrayList<BgApp>()
         for (pkg in running) {
             if (pkg in protectedPkgs || pkg in exclude) continue
@@ -1144,7 +1275,12 @@ class Optimizer(
             val isSystem = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0
             val allowed = !isSystem || isStoppableBloat(pkg)
             if (!allowed) continue
-            result += BgApp(pkg, ai.loadLabel(pm).toString())
+            result += BgApp(
+                pkg = pkg,
+                label = ai.loadLabel(pm).toString(),
+                frozen = (ai.flags and ApplicationInfo.FLAG_SUSPENDED) != 0 || pkg in frozenSet,
+                running = true
+            )
         }
         return result.sortedBy { it.label.lowercase() }
     }

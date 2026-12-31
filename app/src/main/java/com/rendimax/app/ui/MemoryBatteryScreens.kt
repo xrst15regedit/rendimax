@@ -207,6 +207,62 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                         }
                     }
                 }
+                if (s.freezableApps.isNotEmpty()) {
+                    Text(
+                        "APPS ELEGIBLES PARA CONGELAR (${s.freezableApps.size})",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    s.freezableApps.take(10).forEach { app ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (app.frozen) Color(0xFF0A1D2C) else Color(0xFF0A1019))
+                                .border(
+                                    1.dp,
+                                    if (app.frozen) IceBlue.copy(alpha = 0.55f) else BorderSubtle,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                                Text(
+                                    if (app.frozen) "CONGELADA ❄ · ${app.pkg}"
+                                    else if (app.running) "Activa en 2º plano · ${app.pkg}"
+                                    else app.pkg,
+                                    color = if (app.frozen) IceBright else TextSecondary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .bounceClick { vm.toggleFreezeSingleApp(app.pkg, app.label, app.frozen) }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (app.frozen) AccentEmerald.copy(alpha = 0.16f) else IceBlue.copy(alpha = 0.16f))
+                                    .border(
+                                        1.dp,
+                                        if (app.frozen) AccentEmerald.copy(alpha = 0.6f) else IceBlue.copy(alpha = 0.6f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (app.frozen) "Descongelar" else "Congelar",
+                                    color = if (app.frozen) AccentEmerald else IceBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // MODO OVERDRIVE / POTENCIA EXTREMA (Real, con aviso de calor)
@@ -445,10 +501,11 @@ fun SystemResourcesScreen(s: UiState, vm: MainViewModel) {
                     color = TextSecondary
                 )
                 s.junkReport?.let { jr ->
-                    KeyValue("Última limpieza", "${jr.freedMb} MB liberados · ${jr.emptyDirsRemoved} carpetas vacías")
+                    KeyValue("Última limpieza", "${jr.freedMb} MB liberados · ${jr.appCachesCleared} apps")
+                    KeyValue("CorpseFinder / Vacías", "${jr.corpsesRemoved} restos · ${jr.emptyDirsRemoved} carpetas vacías")
                     Text(
-                        (if (jr.cachesTrimmed) "✓ Cachés int." else "· Cachés int.") + "  ·  " +
-                            (if (jr.externalCachesCleaned) "✓ Cachés ext." else "· Cachés ext.") + "  ·  " +
+                        (if (jr.cachesTrimmed) "✓ Cachés sist." else "· Cachés sist.") + "  ·  " +
+                            (if (jr.externalCachesCleaned) "✓ Cachés apps" else "· Cachés apps") + "  ·  " +
                             (if (jr.thumbnailsCleaned) "✓ Miniaturas/Logs" else "· Miniaturas/Logs") + "  ·  " +
                             (if (jr.fstrimOk) "✓ fstrim" else "· fstrim"),
                         color = AccentEmerald,

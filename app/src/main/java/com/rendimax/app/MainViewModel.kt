@@ -124,6 +124,7 @@ data class UiState(
     val lastSensResult: SensitivityResult? = null,
     // Memoria y sistema
     val bgApps: List<BgApp> = emptyList(),
+    val freezableApps: List<BgApp> = emptyList(),
     val bgLoaded: Boolean = false,
     val busy: String? = null,
     val report: BoostReport? = null,
@@ -185,6 +186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     coolModeEnabled = store.getFlag(RestoreStore.FLAG_COOL_MODE),
                     frozenAppsCount = store.getSet(RestoreStore.SET_FROZEN_APPS).size,
                     appOpsLockedCount = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size,
+                    freezableApps = optimizer.listFreezableUserApps(exclude = selected),
                     dhizukuInstalled = shizuku.isDhizukuInstalled(),
                     backendLabel = shizuku.backendLabel(),
                     fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
@@ -495,6 +497,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val games = s.games.filter { it.pkg in s.selectedGames }
         val steps = optimizer.applyCoolStableMode(enable, games)
         val okCount = steps.count { it.ok }
+        val frozenNow = store.getSet(RestoreStore.SET_FROZEN_APPS).size
+        val opsNow = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size
+        val updatedApps = optimizer.listFreezableUserApps(exclude = s.selectedGames)
         _state.update {
             it.copy(
                 coolModeEnabled = enable && okCount > 0,
@@ -502,32 +507,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 fixedPerfEnabled = if (enable) false else it.fixedPerfEnabled,
                 blursDisabled = if (enable) true else it.blursDisabled,
                 antiLagEnabled = if (enable) true else it.antiLagEnabled,
-                frozenAppsCount = store.getSet(RestoreStore.SET_FROZEN_APPS).size,
-                appOpsLockedCount = store.getSet(RestoreStore.SET_APPOPS_LOCKED).size,
+                frozenAppsCount = frozenNow,
+                appOpsLockedCount = opsNow,
+                freezableApps = updatedApps,
                 bgLoaded = false
             )
         }
         if (enable) {
             SoundFx.playBoost()
-            msg("❄ Modo Frío ON · ${store.getSet(RestoreStore.SET_FROZEN_APPS).size} apps congeladas · 0 cambio de Hz/DPI")
+            msg("❄ Modo Frío ON · $frozenNow congeladas · $opsNow blindadas (0 cambio Hz/DPI)")
         } else {
             msg("Modo Frío desactivado · apps descongeladas ✓")
         }
     }
 
     fun freezeAppsHailNow() = task("Congelando apps pesadas (Estilo Hail)…") {
-        val count = optimizer.freezeAppsHail(excludePkgs = _state.value.selectedGames)
+        val s = _state.value
+        val count = optimizer.freezeAppsHail(excludePkgs = s.selectedGames)
         val total = store.getSet(RestoreStore.SET_FROZEN_APPS).size
-        _state.update { it.copy(frozenAppsCount = total, bgLoaded = false) }
+        val updatedApps = optimizer.listFreezableUserApps(exclude = s.selectedGames)
+        _state.update { it.copy(frozenAppsCount = total, freezableApps = updatedApps, bgLoaded = false) }
         SoundFx.playBoost()
-        msg(if (count > 0) "🧊 $count apps congeladas ($total en total) · no revivirán en partida" else "No hay más apps pesadas por congelar")
+        msg(if (count > 0) "🧊 $count apps congeladas ($total en total) · no revivirán en partida" else "Todas las apps elegibles ya estaban congeladas ($total)")
     }
 
     fun unfreezeAllHailNow() = task("Descongelando apps suspendidas…") {
         val count = optimizer.unfreezeAllHail()
-        _state.update { it.copy(frozenAppsCount = 0, coolModeEnabled = false, bgLoaded = false) }
+        val updatedApps = optimizer.listFreezableUserApps(exclude = _state.value.selectedGames)
+        _state.update { it.copy(frozenAppsCount = 0, coolModeEnabled = false, freezableApps = updatedApps, bgLoaded = false) }
         SoundFx.playToggle(false)
         msg(if (count > 0) "✓ $count apps descongeladas y restauradas" else "No había apps congeladas")
+    }
+
+    fun toggleFreezeSingleApp(pkg: String, label: String, currentlyFrozen: Boolean) = task(
+        if (currentlyFrozen) "Descongelando $label…" else "Congelando $label (Hail)…"
+    ) {
+        val ok = if (currentlyFrozen) optimizer.unfreezeSingleAppHail(pkg) else optimizer.freezeSingleAppHail(pkg)
+        val total = store.getSet(RestoreStore.SET_FROZEN_APPS).size
+        val updatedApps = optimizer.listFreezableUserApps(exclude = _state.value.selectedGames)
+        _state.update { it.copy(frozenAppsCount = total, freezableApps = updatedApps, bgLoaded = false) }
+        if (ok) {
+            SoundFx.playToggle(!currentlyFrozen)
+            msg(if (currentlyFrozen) "✓ $label descongelada" else "🧊 $label congelada (suspendida)")
+        } else {
+            msg("No se pudo modificar $label en este sistema")
+        }
     }
 
     fun applyAppOpsShieldNow() = task("Aplicando Escudo App Ops (Cero Wakelocks)…") {
@@ -920,26 +944,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             nativeDensityDpi = d?.nativeDensityDpi ?: 420,
             manualDpWidth = if (s.sensDpiScaling) s.manualDpWidth else null
         )
+        // Mapear 50..2000% al multiplicador tactil real (0.50x..2.50x) y sincronizar con el HUD
+        fun pctToMult(pct: Int): Float = when {
+            pct <= 100 -> (pct / 100f).coerceIn(0.50f, 1.0f)
+            pct <= 400 -> (1.0f + ((pct - 100) / 300f) * 0.70f).coerceIn(1.0f, 1.70f)
+            else -> (1.70f + ((pct - 400) / 1600f) * 0.80f).coerceIn(1.70f, 2.50f)
+        }
+        val multX = pctToMult(s.sensX)
+        val multY = pctToMult(s.sensY)
         prefs.edit()
             .putInt("sens_x", s.sensX)
             .putInt("sens_y", s.sensY)
             .putBoolean("sens_dpi", s.sensDpiScaling)
             .putInt("manual_dp", s.manualDpWidth)
             .putBoolean("sens_active", res.ok)
+            .putBoolean("hud_sens_on", true)
+            .putFloat("hud_sens_x", multX)
+            .putFloat("hud_sens_y", multY)
             .apply()
+        val area = prefs.getInt("hud_sens_area", 2) // Der. por defecto para no afectar joystick
+        val accel = prefs.getBoolean("hud_sens_accel", true)
+        val cx = prefs.getInt("hud_focus_cx", 0)
+        val cy = prefs.getInt("hud_focus_cy", 0)
+        val fr = prefs.getInt("hud_focus_r", 140)
+        shizuku.configureTouch(true, area, multX, multY, accel, cx, cy, fr, d?.nativeWidth ?: 1080, d?.nativeHeight ?: 2400)
+        shizuku.setTouchPaused(true) // El HUD lo reanuda automáticamente al entrar al juego
         _state.update { it.copy(sensActive = res.ok, lastSensResult = res) }
-        val dpiMsg = res.effectiveDpWidth?.let { " · DPI juego: ${it} dp" } ?: ""
+        val dpiMsg = res.effectiveDpWidth?.let { " · DPI: ${it} dp" } ?: " · DPI intacto"
+        SoundFx.playBoost()
         msg(
-            if (res.ok) "Sensibilidad X:${s.sensX}% / Y:${s.sensY}% activada$dpiMsg"
+            if (res.ok) "Sensibilidad real X:${"%.2f".format(Locale.US, multX)}x / Y:${"%.2f".format(Locale.US, multY)}x lista$dpiMsg"
             else "No se pudo calibrar la sensibilidad"
         )
     }
 
     fun resetSensitivity() = task("Restableciendo sensibilidad original…") {
         optimizer.resetSensitivityCalibration()
-        prefs.edit().putInt("sens_x", 100).putInt("sens_y", 100).putBoolean("sens_active", false).apply()
+        shizuku.configureTouch(false, 1, 1f, 1f, false, 0, 0, 0, 0, 0)
+        prefs.edit()
+            .putInt("sens_x", 100)
+            .putInt("sens_y", 100)
+            .putBoolean("sens_active", false)
+            .putBoolean("hud_sens_on", false)
+            .putFloat("hud_sens_x", 1.0f)
+            .putFloat("hud_sens_y", 1.0f)
+            .apply()
         _state.update { it.copy(sensX = 100, sensY = 100, sensActive = false, lastSensResult = null) }
-        msg("Sensibilidad y DPI restaurados al valor original")
+        msg("Sensibilidad táctil y DPI restaurados al valor original")
     }
 
     // ---------- Memoria y Batería ----------
@@ -951,11 +1002,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         msg("$killed apps cerradas · ${formatFreedRam(freedMb)} libres")
     }
 
-    fun cleanSystemJunk() = task("Eliminando basura acumulada y cachés…") {
+    fun cleanSystemJunk() = task("Eliminando basura, cachés por app y restos (SD Maid)…") {
         val r = optimizer.cleanSystemJunk()
         _state.update { it.copy(junkReport = r) }
         SoundFx.playBoost()
-        msg("Basura eliminada · ${formatFreedRam(r.freedMb)} recuperados y cachés limpias")
+        msg("SD Maid OK · ${r.appCachesCleared} apps limpias · ${r.corpsesRemoved} restos · ${formatFreedRam(r.freedMb)}")
     }
 
     fun cleanCache() = task("Limpiando caché…") {
@@ -964,8 +1015,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadBgApps() = task("Buscando apps en segundo plano…") {
-        val apps = optimizer.listBackgroundApps()
-        _state.update { it.copy(bgApps = apps, bgLoaded = true) }
+        val exclude = _state.value.selectedGames
+        val apps = optimizer.listBackgroundApps(exclude = exclude)
+        val freezable = optimizer.listFreezableUserApps(exclude = exclude, runningPkgs = apps.map { it.pkg }.toSet())
+        _state.update { it.copy(bgApps = apps, freezableApps = freezable, bgLoaded = true) }
     }
 
     fun toggleBgApp(pkg: String) = _state.update { s ->
