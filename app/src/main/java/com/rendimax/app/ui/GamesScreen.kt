@@ -168,6 +168,13 @@ private fun SensitivityCalibratorCard(s: UiState, vm: MainViewModel) {
             )
         }
 
+        Text("Curva de respuesta táctil", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        SegmentedSelector(
+            options = listOf("Lineal (1:1)", "Progresiva (Alzar Mira)"),
+            selectedIndex = s.sensCurveMode,
+            onSelect = vm::setSensCurveMode
+        )
+
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

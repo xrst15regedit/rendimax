@@ -84,10 +84,27 @@ import kotlinx.coroutines.isActive
 import kotlin.math.cos
 import kotlin.math.sin
 
-// ---------- Tema Estacional Modular (fácil de actualizar según la temporada del año) ----------
+// ---------- Tema Estacional y Selector de Temas Modular ----------
 enum class AppSeason(val subtitle: String) {
     WINTER_HOLIDAY("GAME SPACE & PERFORMANCE"),
     STANDARD("GAME SPACE PRO")
+}
+
+enum class VortexThemePreset(
+    val id: String,
+    val label: String,
+    val halo1: Color,
+    val halo2: Color,
+    val halo3: Color
+) {
+    WINTER_ICE("WINTER_ICE", "Invierno", Color(0xFF0EA5E9), Color(0xFFFCD34D), Color(0xFF10B981)),
+    CYBER_BLUE("CYBER_BLUE", "Cyber Azul", Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFF06B6D4)),
+    CRIMSON_OVERDRIVE("CRIMSON_OVERDRIVE", "Overdrive", Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFA855F7)),
+    EMERALD_MATRIX("EMERALD_MATRIX", "Esmeralda", Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF38BDF8));
+
+    companion object {
+        fun fromId(id: String?): VortexThemePreset = entries.firstOrNull { it.id == id } ?: WINTER_ICE
+    }
 }
 
 val ActiveSeason: AppSeason = AppSeason.WINTER_HOLIDAY
@@ -193,9 +210,12 @@ fun Modifier.bounceClick(enabled: Boolean = true, playSound: Boolean = true, onC
         )
 }
 
-/** Fondo cinematográfico animado con halos radiales de iluminación cian, índigo y esmeralda. */
+/** Fondo cinematográfico animado con halos radiales adaptados al tema elegido. */
 @Composable
-fun VortexAmbientBackground(modifier: Modifier = Modifier) {
+fun VortexAmbientBackground(
+    theme: VortexThemePreset = VortexThemePreset.WINTER_ICE,
+    modifier: Modifier = Modifier
+) {
     val inf = rememberInfiniteTransition(label = "ambientBg")
     val drift by inf.animateFloat(
         initialValue = 0f,
@@ -206,32 +226,27 @@ fun VortexAmbientBackground(modifier: Modifier = Modifier) {
     Canvas(modifier.fillMaxSize().background(BgDark)) {
         val w = size.width
         val h = size.height
-        // Halo superior cian eléctrico
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF0EA5E9).copy(alpha = 0.24f), Color.Transparent),
+                colors = listOf(theme.halo1.copy(alpha = 0.24f), Color.Transparent),
                 center = Offset(w * (0.18f + 0.14f * drift), h * 0.08f),
                 radius = w * 0.85f
             ),
             radius = w * 0.85f,
             center = Offset(w * (0.18f + 0.14f * drift), h * 0.08f)
         )
-        // Halo medio-derecho dorado navideño / índigo
-        val midColor = if (ActiveSeason == AppSeason.WINTER_HOLIDAY) HolidayGold else Color(0xFF6366F1)
-        val midAlpha = if (ActiveSeason == AppSeason.WINTER_HOLIDAY) 0.14f else 0.18f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(midColor.copy(alpha = midAlpha), Color.Transparent),
+                colors = listOf(theme.halo2.copy(alpha = 0.16f), Color.Transparent),
                 center = Offset(w * (0.88f - 0.10f * drift), h * 0.34f),
                 radius = w * 0.72f
             ),
             radius = w * 0.72f,
             center = Offset(w * (0.88f - 0.10f * drift), h * 0.34f)
         )
-        // Halo inferior esmeralda pino / festivo
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF10B981).copy(alpha = 0.13f), Color.Transparent),
+                colors = listOf(theme.halo3.copy(alpha = 0.14f), Color.Transparent),
                 center = Offset(w * 0.25f, h * (0.86f - 0.06f * drift)),
                 radius = w * 0.65f
             ),

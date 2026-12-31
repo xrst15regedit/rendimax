@@ -8,9 +8,9 @@ interface IShellService {
     // Ejecuta un comando con "sh -c". Devuelve "<codigoSalida>\n<salida>".
     String exec(String command) = 1;
 
-    // Amplificador tactil X/Y (area: 0 izq, 1 todo, 2 der, 3 enfoque circular).
+    // Amplificador tactil X/Y (area: 0 izq, 1 todo, 2 der, 3 enfoque circular; curveMode: 0 lineal, 1 progresiva).
     void configureTouchAmplifier(boolean enabled, int areaMode, float sensX, float sensY, boolean accel,
-            boolean antiJitter, int focusCx, int focusCy, int focusR, int screenW, int screenH) = 2;
+            boolean antiJitter, int curveMode, int focusCx, int focusCy, int focusR, int screenW, int screenH) = 2;
 
     void setTouchAmplifierPaused(boolean paused) = 3;
 }

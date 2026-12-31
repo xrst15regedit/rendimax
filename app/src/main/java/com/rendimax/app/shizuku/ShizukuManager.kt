@@ -197,11 +197,11 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
     /** Configura el amplificador tactil (corre dentro del proceso Shizuku). */
     suspend fun configureTouch(
         enabled: Boolean, areaMode: Int, sensX: Float, sensY: Float, accel: Boolean,
-        cx: Int, cy: Int, r: Int, w: Int, h: Int, antiJitter: Boolean = false
+        cx: Int, cy: Int, r: Int, w: Int, h: Int, antiJitter: Boolean = false, curveMode: Int = 0
     ): Boolean = withContext(Dispatchers.IO) {
         try {
             val s = service.value ?: return@withContext false
-            s.configureTouchAmplifier(enabled, areaMode, sensX, sensY, accel, antiJitter, cx, cy, r, w, h)
+            s.configureTouchAmplifier(enabled, areaMode, sensX, sensY, accel, antiJitter, curveMode, cx, cy, r, w, h)
             true
         } catch (_: Throwable) { false }
     }

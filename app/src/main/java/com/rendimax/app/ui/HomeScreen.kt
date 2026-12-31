@@ -334,6 +334,63 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
             ShizukuCard(s, vm)
         }
 
+        // Asistente rápido de 1ra vez (solo visible si falta Shizuku o permiso HUD y no se omitió)
+        val ctx = LocalContext.current
+        val hasOverlay = Settings.canDrawOverlays(ctx)
+        if (!s.onboardingDismissed && (s.shizuku != ShizukuStatus.READY || !hasOverlay)) {
+            Panel(title = "Guía rápida (30 segundos)", accent = HolidayGold) {
+                Text(
+                    "1. Inicia Shizuku (Depuración inalámbrica) y concede permiso.\n" +
+                        "2. Activa el permiso de Ventana Flotante para el Cyber-HUD.\n" +
+                        "3. Elige tu juego abajo y pulsa Jugar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (s.shizuku != ShizukuStatus.READY) {
+                        OutlinedButton(onClick = { openShizuku(ctx) }, modifier = Modifier.weight(1f)) {
+                            Text("Abrir Shizuku", color = TextPrimary, fontSize = 11.5.sp)
+                        }
+                    }
+                    if (!hasOverlay) {
+                        OutlinedButton(onClick = vm::toggleHudOverlay, modifier = Modifier.weight(1f)) {
+                            Text("Activar HUD", color = IceBlue, fontSize = 11.5.sp)
+                        }
+                    }
+                    OutlinedButton(onClick = vm::dismissOnboarding) {
+                        Text("Omitir", color = TextSecondary, fontSize = 11.5.sp)
+                    }
+                }
+            }
+        }
+
+        // Resumen Post-Partida real (FPS promedio, 1% Low, Temp pico y duración)
+        s.lastMatchSummary?.let { m ->
+            val mins = m.durationSec / 60
+            val secs = m.durationSec % 60
+            Panel(title = "Última Partida · ${m.gameLabel}", accent = AccentViolet) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SpecTile("FPS Prom.", "${m.avgFps}", Modifier.weight(1f), highlight = AccentGreen)
+                    SpecTile("Mín. 1%", "${m.low1PctFps}", Modifier.weight(1f), highlight = IceBlue)
+                    SpecTile(
+                        "Temp Pico",
+                        String.format(Locale.US, "%.1f°C", m.peakTempC),
+                        Modifier.weight(1f),
+                        highlight = if (m.peakTempC >= 41f) AccentAmber else AccentEmerald
+                    )
+                    SpecTile("Tiempo", "${mins}m${secs}s", Modifier.weight(0.95f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "Limpiar resumen",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.bounceClick { vm.clearMatchSummary() }.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+
         // 4. Bento Grid de Telemetría en Tiempo Real (exacto a la Captura 4 de Zayon)
         Panel(title = "Monitoreo en Vivo") {
             Row(
@@ -551,8 +608,9 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                     Column {
                         Text(
-                            "DESTACADO · LISTO PARA JUGAR",
-                            color = IceBlue,
+                            if (featured.pkg in s.savedProfilePkgs) "DESTACADO · PERFIL PROPIO ★"
+                            else "DESTACADO · LISTO PARA JUGAR",
+                            color = if (featured.pkg in s.savedProfilePkgs) HolidayGold else IceBlue,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
@@ -668,9 +726,13 @@ fun HomeScreen(s: UiState, vm: MainViewModel, goTo: (Tab) -> Unit) {
                 if (useGameSpace) {
                     Text("FUNCIONES ACTIVAS", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill("Touch Optimize", active = true, onClick = {})
                         StatusPill("Overlay HUD", active = enableHud, onClick = { enableHud = !enableHud })
-                        StatusPill("Compilar AOT", active = false, onClick = {
+                        StatusPill(
+                            if (game.pkg in s.savedProfilePkgs) "Perfil ★" else "Guardar Perfil",
+                            active = game.pkg in s.savedProfilePkgs,
+                            onClick = { vm.saveProfileForGame(game.pkg, game.label) }
+                        )
+                        StatusPill("AOT", active = false, onClick = {
                             launchTarget = null
                             vm.optimizeGame(game)
                         })

@@ -3,6 +3,8 @@
 
     <!-- Necesario para listar juegos/apps instaladas y detectar apps en segundo plano -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Permisos para el Monitor Flotante en Tiempo Real (HUD estilo ZAYON encima del juego) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -49,6 +51,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Automatic game launch optimizer and restore" />
         </service>
+
+        <!-- Proveedor para instalar actualizaciones APK descargadas dentro de VORTEX -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Proveedor que recibe el binder de Shizuku -->
         <provider

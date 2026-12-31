@@ -6,7 +6,6 @@ plugins {
 
 android {
     namespace = "com.rendimax.app"
-    ndkVersion = "27.0.12077973"
     compileSdk = 35
 
     defaultConfig {
@@ -14,10 +13,8 @@ android {
         // Android 14 (API 34) o superior. Android 13 o menor no puede instalar la app.
         minSdk = 34
         targetSdk = 35
-        versionCode = 21
-        versionName = "15.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
+        versionCode = 22
+        versionName = "16.0.0"
     }
 
     buildTypes {
@@ -25,8 +22,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Firmado con la clave debug para poder instalar el APK directamente (sideload).
-            // Para publicar en Play Store, cambia esto por tu propia keystore.
+            // Firmado con la clave debug para mantener actualización directa sobre versiones anteriores.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -38,8 +34,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
-    packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures {
         compose = true
         aidl = true

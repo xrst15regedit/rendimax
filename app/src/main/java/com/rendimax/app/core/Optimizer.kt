@@ -111,6 +111,18 @@ data class JunkCleanReport(
     val corpsesRemoved: Int = 0
 )
 
+data class SystemVerification(
+    val anglePkgs: String = "",
+    val angleFeatures: String = "",
+    val minHz: String = "",
+    val peakHz: String = "",
+    val freezerEnabled: Boolean = false,
+    val blursDisabled: Boolean = false,
+    val checkedAtMs: Long = 0L
+) {
+    val angleActive: Boolean get() = anglePkgs.isNotBlank() && anglePkgs != "null" && angleFeatures.isNotBlank()
+}
+
 data class BoostReport(
     val ramBeforeMb: Long,
     val ramAfterMb: Long,
@@ -397,6 +409,28 @@ class Optimizer(
             store.clearSet(RestoreStore.SET_GAME_OVERLAYS)
         }
         return r1.ok
+    }
+
+    /**
+     * Verificación real (Read-Back Check): lee directamente del sistema vía Shizuku qué ajustes
+     * están realmente activos ahora mismo (ANGLE, flags Vulkan, Hz, congelador de caché, blurs).
+     */
+    suspend fun verifyActiveState(): SystemVerification {
+        val anglePkgs = getSetting("global", "angle_gl_driver_selection_pkgs").orEmpty()
+        val angleFeat = shell.exec("getprop debug.angle.feature_overrides_enabled").out.trim()
+        val minHz = getSetting("system", "min_refresh_rate").orEmpty()
+        val peakHz = getSetting("system", "peak_refresh_rate").orEmpty()
+        val freezer = getSetting("global", "cached_apps_freezer") == "enabled"
+        val blurs = getSetting("global", "disable_window_blurs") == "1"
+        return SystemVerification(
+            anglePkgs = anglePkgs,
+            angleFeatures = angleFeat,
+            minHz = minHz,
+            peakHz = peakHz,
+            freezerEnabled = freezer,
+            blursDisabled = blurs,
+            checkedAtMs = System.currentTimeMillis()
+        )
     }
 
     /** Bloqueo rápido de rotación automática (desde el HUD en juego). */

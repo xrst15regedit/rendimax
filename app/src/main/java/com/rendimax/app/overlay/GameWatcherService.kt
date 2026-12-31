@@ -153,6 +153,16 @@ class GameWatcherService : Service() {
     }
 
     private suspend fun reapplyTextureLayer(pkg: String) {
+        val profile = com.rendimax.app.core.PerGameProfileStore(applicationContext).get(pkg)
+        if (profile != null) {
+            if (profile.textureEnabled && profile.textureLevel != com.rendimax.app.core.TextureLevel.ORIGINAL) {
+                optimizer.applyAngleTextureProfile(listOf(pkg), profile.textureLevel, profile.sharpPixels, profile.steppedLod)
+            }
+            if (profile.resolutionScale < 0.99f || profile.fpsCap > 0) {
+                optimizer.applyGameGraphicsIntervention(listOf(pkg), profile.resolutionScale, profile.fpsCap)
+            }
+            return
+        }
         val prefs = getSharedPreferences("settings", 0)
         if (!prefs.getBoolean("texture_layer_enabled", false)) return
         val level = runCatching { com.rendimax.app.core.TextureLevel.valueOf(prefs.getString("texture_level", "BLOCKS") ?: "BLOCKS") }

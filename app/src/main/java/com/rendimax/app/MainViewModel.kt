@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rendimax.app.core.AnimationPreset
+import com.rendimax.app.core.AppUpdater
 import com.rendimax.app.core.BatteryMode
 import com.rendimax.app.core.BgApp
 import com.rendimax.app.core.BoostReport
@@ -21,23 +22,31 @@ import com.rendimax.app.core.DnsPreset
 import com.rendimax.app.core.GameApp
 import com.rendimax.app.core.GameDetector
 import com.rendimax.app.core.GameMode
+import com.rendimax.app.core.GameProfile
 import com.rendimax.app.core.GraphicsDriverMode
 import com.rendimax.app.core.JunkCleanReport
+import com.rendimax.app.core.MatchSummary
 import com.rendimax.app.core.MemSnapshot
 import com.rendimax.app.core.Optimizer
+import com.rendimax.app.core.PerGameProfileStore
 import com.rendimax.app.core.QuickPowerProfile
 import com.rendimax.app.core.RestoreStore
 import com.rendimax.app.core.SensitivityResult
+import com.rendimax.app.core.SessionStatsStore
 import com.rendimax.app.core.StorageSnapshot
 import com.rendimax.app.core.SystemTurboEngine
+import com.rendimax.app.core.SystemVerification
 import com.rendimax.app.core.TextureLevel
 import com.rendimax.app.core.TexturePreset
 import com.rendimax.app.core.TouchDiagnosticItem
+import com.rendimax.app.core.UpdateInfo
+import com.rendimax.app.core.VortexShareConfig
 import com.rendimax.app.overlay.GameWatcherService
 import com.rendimax.app.overlay.HudOverlayService
 import com.rendimax.app.shizuku.ShizukuManager
 import com.rendimax.app.shizuku.ShizukuStatus
 import com.rendimax.app.ui.SoundFx
+import com.rendimax.app.ui.VortexThemePreset
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -89,6 +98,12 @@ data class UiState(
     val fastChargeEnabled: Boolean = false,
     val batteryLongevityEnabled: Boolean = false,
     val snowEnabled: Boolean = true,
+    val themePreset: VortexThemePreset = VortexThemePreset.WINTER_ICE,
+    val savedProfilePkgs: Set<String> = emptySet(),
+    val verification: SystemVerification? = null,
+    val lastMatchSummary: MatchSummary? = null,
+    val updateInfo: UpdateInfo? = null,
+    val onboardingDismissed: Boolean = false,
     val minecraftGraphics: Boolean = false,
     val quickProfile: QuickPowerProfile = QuickPowerProfile.BALANCE,
     val bypassCharging: Boolean = false,
@@ -121,6 +136,7 @@ data class UiState(
     val sensY: Int = 135,
     val sensDpiScaling: Boolean = false,
     val sensAntiJitter: Boolean = true,
+    val sensCurveMode: Int = 0, // 0 = Lineal, 1 = Progresiva
     val manualDpWidth: Int = 450,
     val sensActive: Boolean = false,
     val lastSensResult: SensitivityResult? = null,
@@ -144,6 +160,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = RestoreStore(ctx)
     private val optimizer = Optimizer(ctx, shizuku, store)
     private val turboEngine = SystemTurboEngine(optimizer)
+    private val profileStore = PerGameProfileStore(ctx)
     private val prefs = ctx.getSharedPreferences("settings", 0)
 
     private val _state = MutableStateFlow(UiState())
@@ -180,6 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sensY = prefs.getInt("sens_y", 135),
                     sensDpiScaling = prefs.getBoolean("sens_dpi", false),
                     sensAntiJitter = prefs.getBoolean("hud_sens_antijitter", true),
+                    sensCurveMode = prefs.getInt("hud_sens_curve", 0).coerceIn(0, 1),
                     manualDpWidth = prefs.getInt("manual_dp", 450),
                     sensActive = prefs.getBoolean("sens_active", false),
                     bypassCharging = store.getFlag(RestoreStore.FLAG_BYPASS_CHARGING),
@@ -195,6 +213,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
                     batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
                     snowEnabled = prefs.getBoolean("holiday_snow", true),
+                    themePreset = VortexThemePreset.fromId(prefs.getString("theme_preset", "WINTER_ICE")),
+                    savedProfilePkgs = profileStore.allSavedPackages(),
+                    lastMatchSummary = SessionStatsStore.loadLatest(ctx),
+                    onboardingDismissed = prefs.getBoolean("onboarding_dismissed", false),
                     soundEnabled = prefs.getBoolean("ui_sounds", true),
                     globalResolution = false,
                     textureEnabled = prefs.getBoolean("texture_layer_enabled", false),
@@ -250,6 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onResume() {
         shizuku.refresh()
+        _state.update { it.copy(lastMatchSummary = SessionStatsStore.loadLatest(ctx)) }
         viewModelScope.launch {
             if (shizuku.status.value == ShizukuStatus.READY &&
                 !prefs.getBoolean("global_res_enabled", false) &&
@@ -943,6 +966,155 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sensAntiJitter = enable) }
     }
 
+    fun setSensCurveMode(mode: Int) {
+        val m = mode.coerceIn(0, 1)
+        prefs.edit().putInt("hud_sens_curve", m).apply()
+        _state.update { it.copy(sensCurveMode = m) }
+    }
+
+    fun selectTheme(preset: VortexThemePreset) {
+        prefs.edit().putString("theme_preset", preset.id).apply()
+        _state.update { it.copy(themePreset = preset) }
+        SoundFx.playClick()
+    }
+
+    fun dismissOnboarding() {
+        prefs.edit().putBoolean("onboarding_dismissed", true).apply()
+        _state.update { it.copy(onboardingDismissed = true) }
+    }
+
+    fun clearMatchSummary() {
+        SessionStatsStore.clear(ctx)
+        _state.update { it.copy(lastMatchSummary = null) }
+    }
+
+    fun saveProfileForGame(pkg: String, label: String) {
+        val s = _state.value
+        val hudX = prefs.getFloat("hud_sens_x", 1.0f)
+        val hudY = prefs.getFloat("hud_sens_y", 1.0f)
+        profileStore.save(
+            GameProfile(
+                pkg = pkg,
+                textureEnabled = s.textureEnabled || s.minecraftGraphics,
+                textureLevel = s.textureLevel,
+                sharpPixels = s.sharpPixels,
+                steppedLod = s.steppedLod,
+                sensX = hudX,
+                sensY = hudY,
+                antiJitter = s.sensAntiJitter,
+                curveMode = s.sensCurveMode,
+                resolutionScale = s.resolutionScale,
+                fpsCap = s.fpsCap
+            )
+        )
+        _state.update { it.copy(savedProfilePkgs = profileStore.allSavedPackages()) }
+        SoundFx.playBoost()
+        msg("Perfil guardado para $label ★")
+    }
+
+    fun verifySystemState() = task("Verificando ajustes reales en el sistema…") {
+        val v = optimizer.verifyActiveState()
+        _state.update { it.copy(verification = v) }
+        msg(if (v.angleActive) "Verificado ✓ ANGLE activo en sistema" else "Verificación completada")
+    }
+
+    fun exportShareCode(): String {
+        val s = _state.value
+        return PerGameProfileStore.encodeShareCode(
+            VortexShareConfig(
+                textureEnabled = s.textureEnabled || s.minecraftGraphics,
+                textureLevel = s.textureLevel.name,
+                sharpPixels = s.sharpPixels,
+                steppedLod = s.steppedLod,
+                sensX = s.sensX,
+                sensY = s.sensY,
+                hudSensX = prefs.getFloat("hud_sens_x", 1.0f),
+                hudSensY = prefs.getFloat("hud_sens_y", 1.0f),
+                antiJitter = s.sensAntiJitter,
+                curveMode = s.sensCurveMode,
+                focusCxFrac = prefs.getFloat("hud_focus_cx_frac", 0.82f),
+                focusCyFrac = prefs.getFloat("hud_focus_cy_frac", 0.50f),
+                focusR = prefs.getInt("hud_focus_r", 140),
+                crosshairStyle = prefs.getInt("hud_xhair_style", 1),
+                crosshairColorIdx = prefs.getInt("hud_xhair_color", 0),
+                crosshairSize = prefs.getInt("hud_xhair_size", 50),
+                crosshairOpacity = prefs.getInt("hud_xhair_opacity", 100),
+                themeId = s.themePreset.id
+            )
+        )
+    }
+
+    fun importShareCode(code: String) {
+        val cfg = PerGameProfileStore.decodeShareCode(code)
+        if (cfg == null) {
+            msg("Código VORTEX inválido (debe empezar por VTX1:)")
+            return
+        }
+        val lv = runCatching { TextureLevel.valueOf(cfg.textureLevel) }.getOrDefault(TextureLevel.BLOCKS)
+        val theme = VortexThemePreset.fromId(cfg.themeId)
+        prefs.edit()
+            .putBoolean("texture_layer_enabled", cfg.textureEnabled)
+            .putString("texture_level", lv.name)
+            .putBoolean("texture_sharp", cfg.sharpPixels)
+            .putBoolean("texture_stepped", cfg.steppedLod)
+            .putInt("sens_x", cfg.sensX)
+            .putInt("sens_y", cfg.sensY)
+            .putFloat("hud_sens_x", cfg.hudSensX)
+            .putFloat("hud_sens_y", cfg.hudSensY)
+            .putBoolean("hud_sens_antijitter", cfg.antiJitter)
+            .putInt("hud_sens_curve", cfg.curveMode)
+            .putFloat("hud_focus_cx_frac", cfg.focusCxFrac)
+            .putFloat("hud_focus_cy_frac", cfg.focusCyFrac)
+            .putInt("hud_focus_r", cfg.focusR)
+            .putInt("hud_xhair_style", cfg.crosshairStyle)
+            .putInt("hud_xhair_color", cfg.crosshairColorIdx)
+            .putInt("hud_xhair_size", cfg.crosshairSize)
+            .putInt("hud_xhair_opacity", cfg.crosshairOpacity)
+            .putString("theme_preset", theme.id)
+            .apply()
+        _state.update {
+            it.copy(
+                textureEnabled = cfg.textureEnabled,
+                textureLevel = lv,
+                sharpPixels = cfg.sharpPixels,
+                steppedLod = cfg.steppedLod,
+                sensX = cfg.sensX,
+                sensY = cfg.sensY,
+                sensAntiJitter = cfg.antiJitter,
+                sensCurveMode = cfg.curveMode,
+                themePreset = theme
+            )
+        }
+        SoundFx.playBoost()
+        msg("Configuración importada ✓ (toca Guardar en Gráficos para aplicar ANGLE)")
+    }
+
+    fun checkAppUpdates() = viewModelScope.launch {
+        setBusy("Buscando actualizaciones en GitHub…")
+        val info = AppUpdater.checkLatest()
+        _state.update { it.copy(busy = null, updateInfo = info) }
+        when {
+            info == null -> msg("No se pudo leer GitHub API (abre Releases manual)")
+            info.isNewer -> msg("Nueva versión ${info.latestTag} disponible ✓")
+            else -> msg("Ya tienes la última versión (${BuildConfig.VERSION_NAME}) ✓")
+        }
+    }
+
+    fun installAppUpdate() = viewModelScope.launch {
+        val info = _state.value.updateInfo
+        val url = info?.apkUrl
+        if (url != null) {
+            setBusy("Descargando ${info.latestTag}…")
+            val ok = AppUpdater.downloadAndInstall(ctx, url)
+            _state.update { it.copy(busy = null) }
+            if (!ok) {
+                AppUpdater.openReleasesPage(ctx, info.htmlUrl)
+            }
+        } else {
+            AppUpdater.openReleasesPage(ctx, info?.htmlUrl ?: AppUpdater.RELEASES_PAGE)
+        }
+    }
+
     fun calibrateSensitivity() = task("Calibrando sensibilidad X/Y en sistema y juego…") {
         val s = _state.value
         val d = s.device
@@ -975,10 +1147,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val area = prefs.getInt("hud_sens_area", 2) // Der. por defecto para no afectar joystick
         val accel = prefs.getBoolean("hud_sens_accel", true)
         val antiJitter = prefs.getBoolean("hud_sens_antijitter", true)
+        val curveMode = prefs.getInt("hud_sens_curve", 0).coerceIn(0, 1)
         val cx = prefs.getInt("hud_focus_cx", 0)
         val cy = prefs.getInt("hud_focus_cy", 0)
         val fr = prefs.getInt("hud_focus_r", 140)
-        shizuku.configureTouch(true, area, multX, multY, accel, cx, cy, fr, d?.nativeWidth ?: 1080, d?.nativeHeight ?: 2400, antiJitter = antiJitter)
+        shizuku.configureTouch(true, area, multX, multY, accel, cx, cy, fr, d?.nativeWidth ?: 1080, d?.nativeHeight ?: 2400, antiJitter = antiJitter, curveMode = curveMode)
         shizuku.setTouchPaused(true) // El HUD lo reanuda automáticamente al entrar al juego
         _state.update { it.copy(sensActive = res.ok, lastSensResult = res) }
         val dpiMsg = res.effectiveDpWidth?.let { " · DPI: ${it} dp" } ?: " · DPI intacto"
@@ -1055,11 +1228,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         task("Iniciando ${game.label} vía VORTEX…") {
             val s = _state.value
+            val customProfile = profileStore.get(game.pkg)
             optimizer.setMaxRefresh()
             optimizer.setDisableWindowBlurs(true)
             optimizer.setAggressiveRamPolicy(true)
             optimizer.setWifiLowLatency(true)
-            if (s.minecraftGraphics || s.textureEnabled) {
+            if (customProfile != null) {
+                if (customProfile.textureEnabled && customProfile.textureLevel != TextureLevel.ORIGINAL) {
+                    optimizer.applyAngleTextureProfile(listOf(game.pkg), customProfile.textureLevel, customProfile.sharpPixels, customProfile.steppedLod)
+                } else {
+                    optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)
+                }
+                if (customProfile.resolutionScale < 0.99f || customProfile.fpsCap > 0) {
+                    optimizer.applyGameGraphicsIntervention(listOf(game.pkg), customProfile.resolutionScale, customProfile.fpsCap)
+                }
+                prefs.edit()
+                    .putFloat("hud_sens_x", customProfile.sensX)
+                    .putFloat("hud_sens_y", customProfile.sensY)
+                    .putBoolean("hud_sens_antijitter", customProfile.antiJitter)
+                    .putInt("hud_sens_curve", customProfile.curveMode)
+                    .apply()
+            } else if (s.minecraftGraphics || s.textureEnabled) {
                 optimizer.applyAngleTextureProfile(listOf(game.pkg), if (s.textureLevel == TextureLevel.ORIGINAL) TextureLevel.BLOCKS else s.textureLevel, s.sharpPixels, s.steppedLod)
             } else {
                 optimizer.setGameMode(game.pkg, GameMode.PERFORMANCE)

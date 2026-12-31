@@ -150,7 +150,7 @@ fun AppRoot(vm: MainViewModel) {
         }
     ) { pad ->
         Box(Modifier.fillMaxSize()) {
-            VortexAmbientBackground()
+            VortexAmbientBackground(theme = s.themePreset)
             Box(
                 Modifier
                     .fillMaxSize()

@@ -122,18 +122,21 @@ class HudOverlayService : Service() {
         Color.parseColor("#EC4899")
     )
 
-    // Estado Sensibilidad (0.50 .. 5.00) + Anti-Jitter
+    // Estado Sensibilidad (0.50 .. 5.00) + Anti-Jitter + Curva táctil
     private var sensEnabled = false
     private var touchAccel = false
     private var antiJitter = true
+    private var curveMode = 0 // 0 = Lineal, 1 = Progresiva (alzar mira)
     private var sensAreaIdx = 1 // 0=Izq, 1=Todo, 2=Der, 3=Enfoque
     private var hudSensX = 1.00f
     private var hudSensY = 1.00f
 
-    // Zona de enfoque + pantalla
+    // Zona de enfoque en coordenadas relativas (%) + píxeles actuales
+    private var focusCxFrac = 0.82f
+    private var focusCyFrac = 0.50f
     private var focusCx = 0
     private var focusCy = 0
-    private var focusR = 0
+    private var focusR = 140
     private var screenW = 0
     private var screenH = 0
     private var ringView: FocusZoneRingView? = null
@@ -142,6 +145,12 @@ class HudOverlayService : Service() {
     private var focusEditing = false
     private var gameInFg = false
     private var fgTick = 0
+
+    // Telemetría de partida (Resumen Post-Partida)
+    private var sessionGamePkg: String? = null
+    private var sessionStartMs: Long = 0L
+    private var sessionPeakTempC: Float = 0f
+    private val sessionFpsSamples = mutableListOf<Int>()
 
     // Toggles y estado en vivo
     private var dndActive = false
@@ -870,6 +879,9 @@ class HudOverlayService : Service() {
         left.addView(makeToggleCard("Filtro Anti-Jitter", "Quita temblor al apuntar (alta sens.)", antiJitter) {
             antiJitter = !antiJitter; openSubPanel(SubPanel.SENSITIVITY)
         })
+        left.addView(makeToggleCard("Curva Progresiva", if (curveMode == 1) "Progresiva (alzar mira rápido)" else "Lineal (1:1 constante)", curveMode == 1) {
+            curveMode = if (curveMode == 1) 0 else 1; openSubPanel(SubPanel.SENSITIVITY)
+        })
 
         // Selector de área: Izq. | Todo | Der. | Enfoque
         val areaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(4)) }
@@ -1283,6 +1295,29 @@ class HudOverlayService : Service() {
         }
     }
 
+    private fun flushMatchSessionIfNeeded() {
+        val pkg = sessionGamePkg ?: return
+        val durSec = ((System.currentTimeMillis() - sessionStartMs) / 1000L).toInt()
+        val label = try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) { pkg }
+        val summary = com.rendimax.app.core.SessionStatsStore.computeSummary(
+            gamePkg = pkg,
+            gameLabel = label,
+            fpsSamples = sessionFpsSamples.toList(),
+            peakTempC = sessionPeakTempC,
+            durationSec = durSec
+        )
+        if (summary != null) {
+            com.rendimax.app.core.SessionStatsStore.save(applicationContext, summary)
+        }
+        sessionGamePkg = null
+        sessionStartMs = 0L
+        sessionPeakTempC = 0f
+        sessionFpsSamples.clear()
+    }
+
     private fun refreshGameForeground() {
         scope.launch {
             val fg = optimizer.getForegroundPackage() ?: return@launch
@@ -1290,6 +1325,14 @@ class HudOverlayService : Service() {
             val inGame = fg in watched
             if (inGame != gameInFg) {
                 gameInFg = inGame
+                if (inGame) {
+                    sessionGamePkg = fg
+                    sessionStartMs = System.currentTimeMillis()
+                    sessionPeakTempC = 0f
+                    sessionFpsSamples.clear()
+                } else {
+                    flushMatchSessionIfNeeded()
+                }
                 if (!panelOpen && !focusEditing) shizuku.setTouchPaused(!inGame)
                 handler.post { syncFocusRing() }
             }
@@ -1297,11 +1340,15 @@ class HudOverlayService : Service() {
     }
 
     private fun updateLiveTelemetry() {
-        if (sensEnabled && (++fgTick % 3 == 0)) refreshGameForeground()
+        if (++fgTick % 3 == 0) refreshGameForeground()
         val mem = DeviceInfoReader.memory(this)
         val cpu = DeviceInfoReader.cpu()
         val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val tempC = (bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        if (gameInFg) {
+            if (sessionFpsSamples.size < 7200) sessionFpsSamples.add(currentFps)
+            if (tempC > sessionPeakTempC) sessionPeakTempC = tempC
+        }
         val warm = tempC >= 40.0f && tempC < 42.0f
         val hot = tempC >= 42.0f
         val pingStr = if (currentPingMs > 0) "${currentPingMs}ms" else "--"
@@ -1338,6 +1385,7 @@ class HudOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        flushMatchSessionIfNeeded()
         ringView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         editBar?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         val s = shizuku
@@ -1654,9 +1702,12 @@ class HudOverlayService : Service() {
         sensEnabled = p.getBoolean("hud_sens_on", false)
         touchAccel = p.getBoolean("hud_sens_accel", false)
         antiJitter = p.getBoolean("hud_sens_antijitter", true)
+        curveMode = p.getInt("hud_sens_curve", 0).coerceIn(0, 1)
         sensAreaIdx = p.getInt("hud_sens_area", 1)
         hudSensX = p.getFloat("hud_sens_x", 1.0f)
         hudSensY = p.getFloat("hud_sens_y", 1.0f)
+        focusCxFrac = p.getFloat("hud_focus_cx_frac", -1f)
+        focusCyFrac = p.getFloat("hud_focus_cy_frac", -1f)
         focusCx = p.getInt("hud_focus_cx", 0)
         focusCy = p.getInt("hud_focus_cy", 0)
         focusR = p.getInt("hud_focus_r", 140).coerceIn(20, 360)
@@ -1670,13 +1721,20 @@ class HudOverlayService : Service() {
     }
 
     private fun saveSensPrefs() {
+        if (screenW > 0 && screenH > 0) {
+            focusCxFrac = (focusCx.toFloat() / screenW.toFloat()).coerceIn(0.05f, 0.95f)
+            focusCyFrac = (focusCy.toFloat() / screenH.toFloat()).coerceIn(0.05f, 0.95f)
+        }
         getSharedPreferences("settings", 0).edit()
             .putBoolean("hud_sens_on", sensEnabled)
             .putBoolean("hud_sens_accel", touchAccel)
             .putBoolean("hud_sens_antijitter", antiJitter)
+            .putInt("hud_sens_curve", curveMode)
             .putInt("hud_sens_area", sensAreaIdx)
             .putFloat("hud_sens_x", hudSensX)
             .putFloat("hud_sens_y", hudSensY)
+            .putFloat("hud_focus_cx_frac", focusCxFrac)
+            .putFloat("hud_focus_cy_frac", focusCyFrac)
             .putInt("hud_focus_cx", focusCx)
             .putInt("hud_focus_cy", focusCy)
             .putInt("hud_focus_r", focusR.coerceIn(20, 360))
@@ -1695,9 +1753,17 @@ class HudOverlayService : Service() {
         screenW = b?.width() ?: resources.displayMetrics.widthPixels
         screenH = b?.height() ?: resources.displayMetrics.heightPixels
         focusR = if (focusR <= 0) 140 else focusR.coerceIn(20, 360)
-        if (focusCx <= 0 || focusCy <= 0) {
-            focusCx = (screenW * 0.82f).roundToInt()
-            focusCy = (screenH * 0.5f).roundToInt()
+        if (focusCxFrac in 0.05f..0.95f && focusCyFrac in 0.05f..0.95f) {
+            focusCx = (screenW * focusCxFrac).roundToInt()
+            focusCy = (screenH * focusCyFrac).roundToInt()
+        } else if (focusCx <= 0 || focusCy <= 0) {
+            focusCxFrac = 0.82f
+            focusCyFrac = 0.50f
+            focusCx = (screenW * focusCxFrac).roundToInt()
+            focusCy = (screenH * focusCyFrac).roundToInt()
+        } else {
+            focusCxFrac = (focusCx.toFloat() / screenW.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+            focusCyFrac = (focusCy.toFloat() / screenH.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
         }
         focusCx = focusCx.coerceIn(0, screenW)
         focusCy = focusCy.coerceIn(0, screenH)
@@ -1705,7 +1771,7 @@ class HudOverlayService : Service() {
 
     private fun pushTouchConfig() {
         scope.launch {
-            shizuku.configureTouch(sensEnabled, sensAreaIdx, hudSensX, hudSensY, touchAccel, focusCx, focusCy, focusR, screenW, screenH, antiJitter = antiJitter)
+            shizuku.configureTouch(sensEnabled, sensAreaIdx, hudSensX, hudSensY, touchAccel, focusCx, focusCy, focusR, screenW, screenH, antiJitter = antiJitter, curveMode = curveMode)
             shizuku.setTouchPaused(panelOpen || focusEditing || !gameInFg)
         }
     }

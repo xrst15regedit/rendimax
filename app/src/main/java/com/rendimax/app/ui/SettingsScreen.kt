@@ -1,16 +1,22 @@
 package com.rendimax.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,8 +30,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rendimax.app.BuildConfig
 import com.rendimax.app.MainViewModel
 import com.rendimax.app.UiState
+import com.rendimax.app.core.AppUpdater
 
 private fun oemTip(brand: String): String = when {
     brand.contains("xiaomi", true) || brand.contains("redmi", true) || brand.contains("poco", true) ->
@@ -41,10 +49,14 @@ private fun oemTip(brand: String): String = when {
     else -> "Activa Opciones de desarrollador y la depuración inalámbrica."
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(s: UiState, vm: MainViewModel) {
     val ctx = LocalContext.current
     var showLog by remember { mutableStateOf(false) }
+    var importInput by remember { mutableStateOf("") }
+    var lastExported by remember { mutableStateOf<String?>(null) }
+
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -53,29 +65,43 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
 
         ShizukuCard(s, vm)
 
-        Panel(title = "Backend de Privilegios (Shizuku / Sui / Dhizuku)", accent = IceBlue) {
-            KeyValue("Motor activo", s.backendLabel)
-            KeyValue("UID actual", if (s.shizukuUid >= 0) "${s.shizukuUid}" else "No conectado")
-            KeyValue("Dhizuku instalado", if (s.dhizukuInstalled) "Detectado ✓" else "No instalado (opcional)")
+        // Verificación Real del Sistema (Read-Back Check)
+        Panel(title = "Verificación Real en Vivo (Read-Back)", accent = AccentEmerald) {
             Text(
-                "VORTEX detecta automáticamente Shizuku (ADB sin root), Sui (Root uid 0) y Dhizuku. Con Shizuku activo ya funcionan Hail, App Ops, SD Maid SE, Texturas 3D y Sensibilidad HUD.",
+                "Lee directamente del sistema vía Shizuku qué optimizaciones están realmente activas ahora mismo.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
-            if (s.dhizukuInstalled) {
-                OutlinedButton(
-                    onClick = {
-                        SoundFx.playClick()
-                        openDhizuku(ctx)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Abrir Dhizuku", color = TextPrimary)
+            s.verification?.let { v ->
+                KeyValue("Motor ANGLE", if (v.angleActive) "ACTIVO ✓ (${v.anglePkgs.take(28)})" else "Inactivo / Original")
+                if (v.angleFeatures.isNotBlank()) {
+                    KeyValue("Flags Vulkan", v.angleFeatures.take(42))
                 }
+                KeyValue("Refresco (Min/Max)", "${v.minHz.ifBlank { "auto" }} / ${v.peakHz.ifBlank { "auto" }} Hz")
+                KeyValue("Congelador caché", if (v.freezerEnabled) "Activo ✓" else "Estándar")
+                KeyValue("Blurs desactivados", if (v.blursDisabled) "Sí ✓" else "No")
             }
+            PrimaryButton(
+                text = "Verificar estado real ahora",
+                height = 44.dp,
+                brush = EmeraldButtonBrush,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = vm::verifySystemState
+            )
         }
 
-        Panel(title = "Efectos Visuales y Sonido", accent = HolidayGold) {
+        // Selector de Tema + Efectos y Sonido
+        Panel(title = "Tema Visual, Efectos y Sonido", accent = HolidayGold) {
+            Text("Tema de iluminación", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VortexThemePreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = s.themePreset == preset,
+                        onClick = { vm.selectTheme(preset) },
+                        label = { Text(preset.label, fontSize = 12.sp) }
+                    )
+                }
+            }
             SwitchRow(
                 title = "❄ Efecto visual de nieve",
                 desc = "Copos cristalinos y destellos dorados suaves sin consumir FPS.",
@@ -90,6 +116,103 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
                 onChange = vm::toggleSoundFx,
                 tint = IceBlue
             )
+        }
+
+        // Exportar / Importar configuración compartible (VTX1:...)
+        Panel(title = "Exportar / Importar Configuración", accent = AccentViolet) {
+            Text(
+                "Comparte tu configuración exacta (Textura ANGLE, Sensibilidad X/Y, Zona de Enfoque, Anti-Jitter, Curva y Crosshair) con un código corto.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                PrimaryButton(
+                    text = "Copiar mi código",
+                    height = 42.dp,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val code = vm.exportShareCode()
+                        lastExported = code
+                        val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cb?.setPrimaryClip(ClipData.newPlainText("VORTEX Config", code))
+                        SoundFx.playBoost()
+                    }
+                )
+            }
+            lastExported?.let {
+                Text(
+                    "Copiado al portapapeles ✓ (${it.take(36)}…)",
+                    color = AccentEmerald,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp
+                )
+            }
+            OutlinedTextField(
+                value = importInput,
+                onValueChange = { importInput = it },
+                label = { Text("Pega un código VTX1:… aquí", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = {
+                    if (importInput.isNotBlank()) {
+                        vm.importShareCode(importInput)
+                        importInput = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Importar configuración", color = TextPrimary)
+            }
+        }
+
+        // Auto-Actualizador desde GitHub Releases
+        Panel(title = "Actualizaciones (VORTEX v${BuildConfig.VERSION_NAME})", accent = IceBlue) {
+            val info = s.updateInfo
+            Text(
+                when {
+                    info == null -> "Comprueba si hay una nueva versión de VORTEX publicada en GitHub Releases."
+                    info.isNewer -> "Nueva versión disponible: ${info.latestTag} (${info.title})"
+                    else -> "Tienes instalada la versión más reciente (${BuildConfig.VERSION_NAME}) ✓"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (info?.isNewer == true) AccentEmerald else TextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = vm::checkAppUpdates,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Buscar", color = TextPrimary, fontSize = 12.sp)
+                }
+                PrimaryButton(
+                    text = if (info?.isNewer == true) "Instalar ${info.latestTag}" else "Abrir Releases",
+                    height = 42.dp,
+                    modifier = Modifier.weight(1.2f),
+                    onClick = {
+                        if (info?.isNewer == true) vm.installAppUpdate()
+                        else AppUpdater.openReleasesPage(ctx)
+                    }
+                )
+            }
+        }
+
+        Panel(title = "Backend de Privilegios (Shizuku / Sui / Dhizuku)", accent = IceBlue) {
+            KeyValue("Motor activo", s.backendLabel)
+            KeyValue("UID actual", if (s.shizukuUid >= 0) "${s.shizukuUid}" else "No conectado")
+            KeyValue("Dhizuku instalado", if (s.dhizukuInstalled) "Detectado ✓" else "No instalado (opcional)")
+            if (s.dhizukuInstalled) {
+                OutlinedButton(
+                    onClick = {
+                        SoundFx.playClick()
+                        openDhizuku(ctx)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Abrir Dhizuku", color = TextPrimary)
+                }
+            }
         }
 
         Panel(title = "Restauración de fábrica (1 toque)", accent = Warn) {
@@ -133,7 +256,7 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
         Panel(title = "Seguridad Anti-Ban y Compatibilidad") {
             Text(
                 "VORTEX opera sobre Android 14+ a través de APIs oficiales del sistema mediante Shizuku " +
-                    "(Game Manager, WindowManager, SurfaceFlinger, NetPolicy y Settings). No modifica ni inyecta archivos en el APK " +
+                    "(Google ANGLE, Game Manager, WindowManager, NetPolicy y Settings). No modifica ni inyecta archivos en el APK " +
                     "de Free Fire ni de ningún otro juego.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
@@ -152,3 +275,4 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
         }
     }
 }
+

@@ -29,6 +29,7 @@ class TouchAmplifierEngine {
     @Volatile private var sensY = 1f
     @Volatile private var accel = false
     @Volatile private var antiJitter = false
+    @Volatile private var curveMode = 0 // 0 = Lineal, 1 = Progresiva (alzar mira)
     @Volatile private var fcx = 0
     @Volatile private var fcy = 0
     @Volatile private var fr = 0
@@ -53,10 +54,10 @@ class TouchAmplifierEngine {
     @Synchronized
     fun configure(
         en: Boolean, area: Int, x: Float, y: Float, acc: Boolean, jitterFilter: Boolean,
-        cx: Int, cy: Int, r: Int, w: Int, h: Int
+        curve: Int, cx: Int, cy: Int, r: Int, w: Int, h: Int
     ) {
         areaMode = area; sensX = x.coerceIn(0.3f, 5f); sensY = y.coerceIn(0.3f, 5f); accel = acc
-        antiJitter = jitterFilter
+        antiJitter = jitterFilter; curveMode = curve.coerceIn(0, 1)
         fcx = cx; fcy = cy; fr = r; sw = w; sh = h
         enabled = en
         if (en) start() else stop()
@@ -169,6 +170,13 @@ class TouchAmplifierEngine {
                 }
             }
             var gx = sensX; var gy = sensY
+            if (curveMode == 1) {
+                // Curva progresiva: preciso en micro-movimientos, explosivo al alzar mira rápido
+                val speed = hypot(dx, dy)
+                val boost = 1f + min(0.55f, (speed / 55f) * (speed / 55f) * 0.45f)
+                gx *= boost
+                gy *= (boost * 1.08f)
+            }
             if (accel) {
                 gx *= 1f + min(0.5f, abs(dx) / 80f)
                 gy *= 1f + min(0.5f, abs(dy) / 80f)
