@@ -156,6 +156,7 @@ class HudOverlayService : Service() {
     private var dndActive = false
     private var showTouchesActive = false
     private var rotationLocked = false
+    private var coolModeActive = false
     private var maxHzMode = true
     private var antiLagActive = false
     private var liveResScale = 1.0f
@@ -1268,6 +1269,25 @@ class HudOverlayService : Service() {
                 handler.post { openSubPanel(SubPanel.SETTINGS) }
             }
         })
+        row.addView(makeHexButton("❄", "Modo Frío", coolModeActive) {
+            showHudFeedback("Activando Modo Frío (congelando 2º plano)…")
+            scope.launch {
+                if (!ensureShizukuReady()) return@launch
+                val fg = optimizer.getForegroundPackage()
+                coolModeActive = !coolModeActive
+                if (coolModeActive) {
+                    optimizer.setDisableWindowBlurs(true)
+                    optimizer.setAggressiveRamPolicy(true)
+                    val frozen = optimizer.freezeAppsHail(excludePkgs = setOfNotNull(fg))
+                    optimizer.applyAppOpsShield(excludePkgs = setOfNotNull(fg))
+                    showHudFeedback("❄ Modo Frío OK · $frozen apps congeladas")
+                } else {
+                    optimizer.unfreezeAllHail()
+                    showHudFeedback("Modo Frío desactivado")
+                }
+                handler.post { openSubPanel(SubPanel.SETTINGS) }
+            }
+        })
         row.addView(makeHexButton("⏻", "Apagar HUD", false) { stopSelf() })
         sub.addView(row)
     }
@@ -1746,6 +1766,20 @@ class HudOverlayService : Service() {
             .putInt("hud_xhair_size", crosshairSize)
             .putInt("hud_xhair_opacity", crosshairOpacity)
             .apply()
+
+        val activePkg = sessionGamePkg
+        if (!activePkg.isNullOrBlank()) {
+            val store = com.rendimax.app.core.PerGameProfileStore(applicationContext)
+            val existing = store.get(activePkg) ?: com.rendimax.app.core.GameProfile(pkg = activePkg)
+            store.save(
+                existing.copy(
+                    sensX = hudSensX,
+                    sensY = hudSensY,
+                    antiJitter = antiJitter,
+                    curveMode = curveMode
+                )
+            )
+        }
     }
 
     private fun computeScreen() {
