@@ -368,19 +368,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _messages.tryEmit(text)
     }
 
-    private fun requireShizuku(): Boolean {
-        if (_state.value.shizuku != ShizukuStatus.READY) {
-            msg("Primero conecta Shizuku (en Inicio o pestaña Ajustes)")
-            return false
-        }
-        return true
-    }
-
     private fun task(label: String, block: suspend () -> Unit) {
-        if (!requireShizuku() || _state.value.busy != null) return
+        if (_state.value.busy != null) return
         viewModelScope.launch {
-            _state.update { it.copy(busy = label) }
+            val needReconnect = _state.value.shizuku != ShizukuStatus.READY
+            _state.update { it.copy(busy = if (needReconnect) "Conectando con Shizuku…" else label) }
             try {
+                if (!shizuku.ensureConnected(5000L)) {
+                    msg("Primero conecta Shizuku (en Inicio o pestaña Ajustes)")
+                    return@launch
+                }
+                _state.update { it.copy(busy = label) }
                 block()
             } catch (e: Exception) {
                 msg("Error: ${e.message}")
@@ -406,8 +404,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.autoBoostRunning) {
             GameWatcherService.stop(ctx)
         } else {
-            if (!requireShizuku()) return
-            GameWatcherService.start(ctx)
+            task("Activando Auto-Boost…") {
+                GameWatcherService.start(ctx)
+            }
         }
     }
 

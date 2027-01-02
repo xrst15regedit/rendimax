@@ -13,8 +13,8 @@ android {
         // Android 14 (API 34) o superior. Android 13 o menor no puede instalar la app.
         minSdk = 34
         targetSdk = 35
-        versionCode = 23
-        versionName = "16.1.0"
+        versionCode = 24
+        versionName = "16.1.1"
     }
 
     buildTypes {

@@ -73,6 +73,17 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
             binding = false
             refresh()
         }
+
+        override fun onBindingDied(name: ComponentName?) {
+            service.value = null
+            binding = false
+            refresh()
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            service.value = null
+            binding = false
+        }
     }
 
     private val userServiceArgs by lazy {
@@ -156,6 +167,33 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         try {
             if (Shizuku.pingBinder()) Shizuku.requestPermission(permissionRequestCode)
         } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Garantiza que el servicio privilegiado de Shizuku esté enlazado antes de ejecutar una tarea.
+     * En equipos como Motorola G06, Android puede tardar unos segundos en enlazar el UserService
+     * o dormirlo en segundo plano; esto lo re-enlaza automáticamente sin rechazar el toque.
+     */
+    suspend fun ensureConnected(timeoutMs: Long = 5000L): Boolean = withContext(Dispatchers.IO) {
+        val cur = service.value
+        if (cur != null && cur.asBinder().isBinderAlive) {
+            if (_status.value != ShizukuStatus.READY) refresh()
+            return@withContext true
+        }
+        service.value = null
+        binding = false
+        refresh()
+        if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            return@withContext false
+        }
+        val bound = withTimeoutOrNull(timeoutMs) { service.filterNotNull().first() }
+        if (bound != null && bound.asBinder().isBinderAlive) {
+            refresh()
+            true
+        } else {
+            binding = false
+            false
         }
     }
 
