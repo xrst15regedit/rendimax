@@ -7,15 +7,20 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import com.rendimax.app.BuildConfig
 import com.rendimax.app.IShellService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import java.lang.reflect.Method
 
 data class ShellResult(val code: Int, val out: String) {
     val ok: Boolean get() = code == 0
@@ -33,10 +38,14 @@ const val DHIZUKU_PACKAGE = "com.rosan.dhizuku"
 
 /**
  * Singleton de proceso que gestiona la vinculación con Shizuku.
- * Compartido entre MainViewModel, HudOverlayService y GameWatcherService para evitar
- * colisiones de UserService o desconexiones silenciosas del HUD en juego.
+ * Usa doble motor:
+ * 1. UserService (`ShellService`) para velocidad máxima y TouchAmplifierEngine.
+ * 2. Fallback directo (`Shizuku.newProcess`) cuando el fabricante (ej. Motorola G06 / gama baja)
+ *    demora o bloquea el arranque del proceso `:shell`, evitando que la app se quede colgada en "Conectando…".
  */
 class ShizukuManager private constructor(private val ctx: Context) : Shell {
+
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _status = MutableStateFlow(ShizukuStatus.NOT_RUNNING)
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
@@ -49,13 +58,29 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
     private val service = MutableStateFlow<IShellService?>(null)
     @Volatile
     private var binding = false
+    @Volatile
+    private var directReady = false
 
     private val permissionRequestCode = 4242
+
+    private val newProcessMethod: Method? by lazy {
+        try {
+            Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            ).apply { isAccessible = true }
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     private val binderReceived = Shizuku.OnBinderReceivedListener { refresh() }
     private val binderDead = Shizuku.OnBinderDeadListener {
         service.value = null
         binding = false
+        directReady = false
         refresh()
     }
     private val permissionListener =
@@ -117,6 +142,7 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
 
     fun backendLabel(): String = when {
         status.value == ShizukuStatus.READY && uid == 0 -> "Sui / Root (uid 0)"
+        status.value == ShizukuStatus.READY && service.value == null && directReady -> "Shizuku Directo (uid 2000)"
         status.value == ShizukuStatus.READY && isDhizukuInstalled() -> "Shizuku ADB + Dhizuku"
         status.value == ShizukuStatus.READY -> "Shizuku ADB (uid 2000)"
         isDhizukuInstalled() -> "Dhizuku detectado (inicia Shizuku)"
@@ -131,19 +157,29 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         }
         val newStatus = try {
             when {
-                !Shizuku.pingBinder() ->
+                !Shizuku.pingBinder() -> {
+                    directReady = false
                     if (isInstalled()) ShizukuStatus.NOT_RUNNING else ShizukuStatus.NOT_INSTALLED
+                }
 
-                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
+                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> {
+                    directReady = false
                     ShizukuStatus.NO_PERMISSION
+                }
 
                 service.value != null -> ShizukuStatus.READY
+                directReady -> {
+                    bind()
+                    ShizukuStatus.READY
+                }
                 else -> {
                     bind()
+                    probeDirectFallbackAsync()
                     ShizukuStatus.CONNECTING
                 }
             }
         } catch (_: Throwable) {
+            directReady = false
             ShizukuStatus.NOT_RUNNING
         }
         if (newStatus == ShizukuStatus.READY || newStatus == ShizukuStatus.CONNECTING) {
@@ -163,6 +199,29 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         }
     }
 
+    /**
+     * Si el UserService tarda más de 1.2s (común en Motorola G06 / gama baja), prueba ejecución
+     * directa vía `Shizuku.newProcess` para marcar READY de inmediato y no dejar colgada la UI.
+     */
+    private fun probeDirectFallbackAsync() {
+        bgScope.launch {
+            delay(1200L)
+            if (service.value != null) return@launch
+            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return@launch
+            val probe = execDirect("echo ok")
+            if (probe.ok) {
+                directReady = true
+                binding = false
+                refresh()
+            } else {
+                // Si el bind previo se quedó colgado, limpiar y reintentar una vez
+                try { Shizuku.unbindUserService(userServiceArgs, connection, true) } catch (_: Throwable) {}
+                binding = false
+                bind()
+            }
+        }
+    }
+
     fun requestPermission() {
         try {
             if (Shizuku.pingBinder()) Shizuku.requestPermission(permissionRequestCode)
@@ -170,31 +229,53 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
         }
     }
 
+    private fun execDirect(command: String): ShellResult {
+        return try {
+            val m = newProcessMethod ?: return ShellResult(-1, "newProcess no disponible")
+            val proc = m.invoke(null, arrayOf("sh", "-c", command), null, null) as? Process
+                ?: return ShellResult(-1, "No se pudo iniciar proceso Shizuku")
+            val stdout = proc.inputStream.bufferedReader().readText()
+            val stderr = proc.errorStream.bufferedReader().readText()
+            val code = proc.waitFor()
+            val combined = if (stderr.isBlank()) stdout else if (stdout.isBlank()) stderr else "$stdout\n$stderr"
+            ShellResult(code, combined)
+        } catch (e: Throwable) {
+            ShellResult(-1, e.cause?.message ?: e.message ?: "error directo")
+        }
+    }
+
     /**
-     * Garantiza que el servicio privilegiado de Shizuku esté enlazado antes de ejecutar una tarea.
-     * En equipos como Motorola G06, Android puede tardar unos segundos en enlazar el UserService
-     * o dormirlo en segundo plano; esto lo re-enlaza automáticamente sin rechazar el toque.
+     * Garantiza que Shizuku esté listo antes de ejecutar una tarea: intenta enlazar UserService
+     * rápido (1.5s) y, si el OEM bloquea o demora `:shell`, pasa automáticamente a modo directo.
      */
-    suspend fun ensureConnected(timeoutMs: Long = 5000L): Boolean = withContext(Dispatchers.IO) {
+    suspend fun ensureConnected(timeoutMs: Long = 1500L): Boolean = withContext(Dispatchers.IO) {
         val cur = service.value
         if (cur != null && cur.asBinder().isBinderAlive) {
             if (_status.value != ShizukuStatus.READY) refresh()
             return@withContext true
         }
-        service.value = null
-        binding = false
-        refresh()
         if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            directReady = false
+            refresh()
             return@withContext false
         }
+        service.value = null
+        binding = false
+        bind()
         val bound = withTimeoutOrNull(timeoutMs) { service.filterNotNull().first() }
         if (bound != null && bound.asBinder().isBinderAlive) {
             refresh()
-            true
-        } else {
-            binding = false
-            false
+            return@withContext true
         }
+        val direct = execDirect("echo ok")
+        if (direct.ok) {
+            directReady = true
+            binding = false
+            refresh()
+            return@withContext true
+        }
+        binding = false
+        false
     }
 
     override suspend fun exec(command: String): ShellResult = withContext(Dispatchers.IO) {
@@ -204,31 +285,36 @@ class ShizukuManager private constructor(private val ctx: Context) : Shell {
             binding = false
             s = null
         }
-        if (s == null) {
-            refresh()
-            s = withTimeoutOrNull(6000) { service.filterNotNull().first() }
+        if (s != null) {
+            try {
+                val raw = s.exec(command)
+                val nl = raw.indexOf('\n')
+                return@withContext if (nl < 0) ShellResult(-1, raw)
+                else ShellResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, raw.substring(nl + 1))
+            } catch (_: Throwable) {
+                service.value = null
+                binding = false
+            }
         }
-        if (s == null) return@withContext ShellResult(-1, "Shizuku no está listo")
+        if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            return@withContext ShellResult(-1, "Shizuku no está listo")
+        }
+        // Fallback inmediato vía Shizuku.newProcess + intento en segundo plano de re-enlazar UserService
+        bind()
+        val direct = execDirect(command)
+        if (direct.ok || directReady) {
+            directReady = true
+            return@withContext direct
+        }
+        val retrySvc = withTimeoutOrNull(3500L) { service.filterNotNull().first() }
+            ?: return@withContext direct
         try {
-            val raw = s.exec(command)
+            val raw = retrySvc.exec(command)
             val nl = raw.indexOf('\n')
             if (nl < 0) ShellResult(-1, raw)
             else ShellResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, raw.substring(nl + 1))
-        } catch (e: Throwable) {
-            // Si el servicio murió en medio de la llamada, reintentar una vez tras reconectar
-            service.value = null
-            binding = false
-            refresh()
-            val retrySvc = withTimeoutOrNull(4000) { service.filterNotNull().first() }
-                ?: return@withContext ShellResult(-1, e.message ?: "error")
-            try {
-                val raw = retrySvc.exec(command)
-                val nl = raw.indexOf('\n')
-                if (nl < 0) ShellResult(-1, raw)
-                else ShellResult(raw.substring(0, nl).trim().toIntOrNull() ?: -1, raw.substring(nl + 1))
-            } catch (e2: Throwable) {
-                ShellResult(-1, e2.message ?: "error")
-            }
+        } catch (e2: Throwable) {
+            ShellResult(-1, e2.message ?: "error")
         }
     }
 

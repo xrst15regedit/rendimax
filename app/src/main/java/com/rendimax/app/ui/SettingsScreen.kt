@@ -40,6 +40,8 @@ private fun oemTip(brand: String): String = when {
         "Xiaomi/Redmi/POCO: activa también “Depuración USB (ajustes de seguridad)” en Opciones de desarrollador."
     brand.contains("samsung", true) ->
         "Samsung: Ajustes ▸ Opciones de desarrollador ▸ Depuración inalámbrica (conectado a Wi-Fi)."
+    brand.contains("motorola", true) || brand.contains("moto", true) ->
+        "Motorola: si en 'Dispositivos vinculados' no se borra Shizuku al tocar Olvidar, apaga y vuelve a encender 'Depuración inalámbrica' y el Wi-Fi, y pon Batería 'Sin restricciones' en Shizuku y VORTEX."
     brand.contains("honor", true) || brand.contains("huawei", true) ->
         "Honor: activa Opciones de desarrollador y “Depuración USB”; luego inicia mediante depuración inalámbrica."
     brand.contains("oppo", true) || brand.contains("realme", true) || brand.contains("oneplus", true) ->

@@ -187,8 +187,10 @@ class Optimizer(
         val a = putSetting("system", "min_refresh_rate", String.format(Locale.US, "%.1f", safeMin))
         val b = putSetting("system", "peak_refresh_rate", String.format(Locale.US, "%.1f", safePeak))
         // En Samsung One UI 6/7 bloquea el modo Alto (120 Hz constantes) o Estándar (60 Hz)
-        val samsungMode = if (safePeak >= 90f) "2" else "0"
-        putSetting("secure", "refresh_rate_mode", samsungMode)
+        if (android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+            val samsungMode = if (safePeak >= 90f) "2" else "0"
+            putSetting("secure", "refresh_rate_mode", samsungMode)
+        }
         return a && b
     }
 
