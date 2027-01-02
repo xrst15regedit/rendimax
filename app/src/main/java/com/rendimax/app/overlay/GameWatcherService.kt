@@ -194,6 +194,19 @@ class GameWatcherService : Service() {
         startForeground(1002, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val autoRestore = getSharedPreferences("settings", 0).getBoolean("auto_restore_on_exit", true)
+        if (autoRestore && activeGamePkg == null) {
+            cleanupScope.launch {
+                withTimeoutOrNull(3500L) {
+                    optimizer.restoreAll(keepDpi = true)
+                }
+            }
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         _isRunning.value = false
         try {

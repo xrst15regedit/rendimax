@@ -98,6 +98,7 @@ data class UiState(
     val fastChargeEnabled: Boolean = false,
     val batteryLongevityEnabled: Boolean = false,
     val snowEnabled: Boolean = true,
+    val autoRestoreOnExit: Boolean = true,
     val themePreset: VortexThemePreset = VortexThemePreset.WINTER_ICE,
     val savedProfilePkgs: Set<String> = emptySet(),
     val verification: SystemVerification? = null,
@@ -213,6 +214,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     fastChargeEnabled = store.getFlag(RestoreStore.FLAG_FAST_CHARGE),
                     batteryLongevityEnabled = store.getFlag(RestoreStore.FLAG_BATTERY_LONGEVITY),
                     snowEnabled = prefs.getBoolean("holiday_snow", true),
+                    autoRestoreOnExit = prefs.getBoolean("auto_restore_on_exit", true),
                     themePreset = VortexThemePreset.fromId(prefs.getString("theme_preset", "WINTER_ICE")),
                     savedProfilePkgs = profileStore.allSavedPackages(),
                     lastMatchSummary = SessionStatsStore.loadLatest(ctx),
@@ -633,6 +635,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSnowfall(enabled: Boolean) {
         prefs.edit().putBoolean("holiday_snow", enabled).apply()
         _state.update { it.copy(snowEnabled = enabled) }
+    }
+
+    fun toggleAutoRestoreOnExit(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_restore_on_exit", enabled).apply()
+        _state.update { it.copy(autoRestoreOnExit = enabled) }
     }
 
     fun toggleSoundFx(enabled: Boolean) {

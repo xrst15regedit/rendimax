@@ -394,6 +394,16 @@ fun Panel(
             .border(1.dp, borderBrush, shape)
             .animateContentSize()
     ) {
+        // Textura gráfica sutil estilo malla cyber-carbono en las tarjetas
+        Canvas(Modifier.matchParentSize()) {
+            val step = 18.dp.toPx()
+            val lineCol = glowAccent.copy(alpha = 0.035f)
+            var x = -size.height
+            while (x < size.width + size.height) {
+                drawLine(lineCol, Offset(x, 0f), Offset(x + size.height * 0.5f, size.height), strokeWidth = 1f)
+                x += step
+            }
+        }
         // Sutil iluminación ambiental interna arriba-izquierda
         Box(
             Modifier

@@ -1091,8 +1091,9 @@ class Optimizer(
         explicitPkgs: List<String>? = null
     ): Int {
         val alreadyFrozen = store.getSet(RestoreStore.SET_FROZEN_APPS)
+        val protectedPkgs = protectedPackages()
         val candidates = if (explicitPkgs != null) {
-            explicitPkgs.filter { pkgRegex.matches(it) && it !in excludePkgs }
+            explicitPkgs.filter { pkgRegex.matches(it) && it !in excludePkgs && it !in protectedPkgs }
         } else {
             val running = listBackgroundApps(exclude = excludePkgs).map { it.pkg }
             val installed = listFreezableUserApps(exclude = excludePkgs).map { it.pkg }
@@ -1332,8 +1333,15 @@ class Optimizer(
             "com.google.android.apps.messaging",
             "com.android.providers.telephony", "com.android.providers.media",
             "com.android.providers.contacts", "com.android.providers.calendar",
-            "com.android.providers.downloads", "com.android.externalstorage"
+            "com.android.providers.downloads", "com.android.externalstorage",
+            // Apps de música, audio en 2º plano y mensajería esenciales (nunca pausar con pantalla apagada)
+            "com.spotify.music", "com.spotify.lite",
+            "com.google.android.apps.youtube.music", "com.apple.android.music",
+            "com.amazon.mp3", "com.deezer.android.app", "com.soundcloud.android",
+            "com.aspiro.tidal", "com.sec.android.app.music", "com.miui.player",
+            "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "com.discord"
         )
+        set.addAll(store.getSet(RestoreStore.SET_PROTECTED_APPS))
         pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
             PackageManager.ResolveInfoFlags.of(0)

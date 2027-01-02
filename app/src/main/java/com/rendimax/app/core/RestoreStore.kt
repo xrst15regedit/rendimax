@@ -77,5 +77,6 @@ class RestoreStore(ctx: Context) {
         const val FLAG_ANGLE_TEXTURE = "angle_texture"
         const val FLAG_ROTATION_LOCK = "rotation_lock"
         const val FLAG_COOL_MODE = "cool_mode"
+        const val SET_PROTECTED_APPS = "protected_apps"
     }
 }

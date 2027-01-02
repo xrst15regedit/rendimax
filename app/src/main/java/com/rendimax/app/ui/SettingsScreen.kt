@@ -118,6 +118,13 @@ fun SettingsScreen(s: UiState, vm: MainViewModel) {
                 onChange = vm::toggleSoundFx,
                 tint = IceBlue
             )
+            SwitchRow(
+                title = "♻ Auto-Restaurar al cerrar VORTEX",
+                desc = "Descongela apps y restaura ajustes temporales automáticamente al cerrar VORTEX o salir del juego. Spotify y apps de música siempre están protegidas.",
+                checked = s.autoRestoreOnExit,
+                onChange = vm::toggleAutoRestoreOnExit,
+                tint = AccentEmerald
+            )
         }
 
         // Exportar / Importar configuración compartible (VTX1:...)

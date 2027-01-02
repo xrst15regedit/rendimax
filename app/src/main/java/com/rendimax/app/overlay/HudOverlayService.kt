@@ -481,13 +481,16 @@ class HudOverlayService : Service() {
 
         wm?.addView(outerFrame, lp)
         outerFrame.alpha = 0f
-        outerFrame.scaleX = 0.93f
-        outerFrame.scaleY = 0.93f
+        outerFrame.scaleX = 0.88f
+        outerFrame.scaleY = 0.88f
+        outerFrame.translationY = -dp(14).toFloat()
         outerFrame.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(170L)
+            .translationY(0f)
+            .setDuration(210L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
             .start()
         panelContainer = outerFrame
         headerTitleText = hdr
@@ -1404,6 +1407,18 @@ class HudOverlayService : Service() {
         refreshGameForeground()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val autoRestore = getSharedPreferences("settings", 0).getBoolean("auto_restore_on_exit", true)
+        if (autoRestore && !gameInFg) {
+            val opt = optimizer
+            CoroutineScope(Dispatchers.IO).launch {
+                try { opt.restoreAll(keepDpi = true) } catch (_: Throwable) {}
+            }
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         flushMatchSessionIfNeeded()
         ringView?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
@@ -1441,6 +1456,11 @@ class HudOverlayService : Service() {
             style = Paint.Style.STROKE
             strokeWidth = 1.6f * density
         }
+        private val meshPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#147DD3FC")
+            strokeWidth = 0.8f * density
+        }
         private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.parseColor("#FCD34D")
@@ -1467,9 +1487,9 @@ class HudOverlayService : Service() {
             fillPaint.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(
-                    Color.parseColor("#EB0A1D35"),
-                    Color.parseColor("#EE081326"),
-                    Color.parseColor("#F00C1226")
+                    Color.parseColor("#F00A1D35"),
+                    Color.parseColor("#F2081326"),
+                    Color.parseColor("#F40C1226")
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
@@ -1490,12 +1510,21 @@ class HudOverlayService : Service() {
             canvas.save()
             canvas.clipPath(p)
             canvas.drawRect(0f, 0f, w, h * 0.6f, haloPaint)
+            // Textura gráfica de malla cyber-carbono diagonal
+            val step = 14f * density
+            var x = -h
+            while (x < w + h) {
+                canvas.drawLine(x, 0f, x + h * 0.6f, h, meshPaint)
+                x += step
+            }
             canvas.restore()
             canvas.drawPath(p, outerGlowPaint)
             canvas.drawPath(p, strokePaint)
 
-            // Destello metálico en borde superior central
+            // Destello metálico en borde superior central y esquinas inferiores
             canvas.drawLine(w * 0.34f, 2.5f * density, w * 0.66f, 2.5f * density, cornerPaint)
+            canvas.drawLine(cut, h - 2.5f * density, cut + 14f * density, h - 2.5f * density, cornerPaint)
+            canvas.drawLine(w - cut - 14f * density, h - 2.5f * density, w - cut, h - 2.5f * density, cornerPaint)
         }
 
         override fun setAlpha(alpha: Int) {}
